@@ -1,0 +1,53 @@
+{
+  "connections": {
+    "conn-ls-xgk-xgt": {
+      "enabled": true,
+      "protocol": "xgt-tcp",
+      "settings": {
+        "host": "192.168.0.210",
+        "port": 2004,
+        "timeoutMs": 1500
+      },
+      "readAddress": "D200",
+      "readDataFormat": "uint16"
+    },
+    "conn-ls-xgk-xgt-real": {
+      "enabled": true,
+      "protocol": "xgt-tcp",
+      "settings": {
+        "host": "192.168.0.210",
+        "port": 2004,
+        "timeoutMs": 1500
+      },
+      "readAddress": "D202",
+      "readDataFormat": "real32",
+      "wordOrder": "low-high"
+    },
+    "conn-ls-xgk-tcp": {
+      "enabled": true,
+      "settings": {
+        "host": "192.168.0.10",
+        "port": 502,
+        "unitId": 1,
+        "timeoutMs": 1500
+      },
+      "readAddress": "HR 100",
+      "allowWrite": false,
+      "safeWriteAddress": "HR 900",
+      "safeWriteValue": 0
+    },
+    "conn-ls-xgk-rtu": {
+      "enabled": true,
+      "settings": {
+        "path": "COM1",
+        "baudRate": 9600,
+        "dataBits": 8,
+        "stopBits": 1,
+        "parity": "none",
+        "unitId": 1,
+        "timeoutMs": 1500
+      },
+      "readAddress": "HR 100"
+    }
+  }
+}

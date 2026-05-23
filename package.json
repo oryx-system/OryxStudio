@@ -1,0 +1,78 @@
+{
+  "name": "oryx-studio",
+  "version": "0.1.0",
+  "description": "Oryx Studio HMI engineering environment.",
+  "private": true,
+  "main": "dist/main/main.js",
+  "scripts": {
+    "dev": "npm run build:main && concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && node scripts/launch-electron.cjs\"",
+    "dev:runtime": "npm run build:main && concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && cross-env ORYX_APP_MODE=runtime node scripts/launch-electron.cjs\"",
+    "start": "npm run build && node scripts/launch-electron.cjs --prod",
+    "start:runtime": "npm run build && cross-env ORYX_APP_MODE=runtime node scripts/launch-electron.cjs --prod",
+    "build:main": "tsc -p tsconfig.node.json",
+    "build": "npm run build:main && vite build",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "test": "vitest run",
+    "verify": "npm run typecheck && npm test && npm run build",
+    "verify:studio": "vitest run src/shared src/main",
+    "verify:workflow": "npm run build && node scripts/verify-workflow.cjs",
+    "verify:features": "npm run build && node scripts/verify-features.cjs",
+    "verify:buttons": "npm run build && node scripts/verify-buttons.cjs",
+    "verify:runtime": "npm run build && node scripts/verify-runtime.cjs",
+    "verify:hardware": "node scripts/verify-hardware.cjs",
+    "verify:soak": "npm run build && node scripts/verify-soak.cjs",
+    "verify:visual": "npm run build && node scripts/verify-visual.cjs",
+    "verify:release": "npm run verify && npm run verify:studio && npm run verify:workflow && npm run verify:features && npm run verify:buttons && npm run verify:runtime && npm run verify:hardware && npm run verify:visual"
+  },
+  "dependencies": {
+    "@vitejs/plugin-react": "^5.0.0",
+    "better-sqlite3": "^12.4.1",
+    "concurrently": "^9.2.1",
+    "cross-env": "^10.1.0",
+    "electron": "^39.2.4",
+    "jszip": "^3.10.1",
+    "konva": "^10.0.12",
+    "lucide-react": "^0.554.0",
+    "modbus-serial": "^8.0.23",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-konva": "^19.0.10",
+    "recharts": "^3.5.0",
+    "wait-on": "^9.0.3",
+    "zustand": "^5.0.8"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^24.10.1",
+    "@types/react": "^19.2.6",
+    "@types/react-dom": "^19.2.3",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.4",
+    "electron-builder": "^26.0.12",
+    "vitest": "^4.0.13"
+  },
+  "build": {
+    "appId": "com.oryxstudio.hmi",
+    "productName": "Oryx Studio",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "package.json",
+      "scripts/launch-electron.cjs"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}
