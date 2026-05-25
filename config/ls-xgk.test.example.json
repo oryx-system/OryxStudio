@@ -1,4 +1,6 @@
 {
+  "hardwareAvailable": false,
+  "skipReason": "PLC/network is not connected by default. Set hardwareAvailable=true in config/ls-xgk.test.json when the LS XGK/XGT Server is online.",
   "connections": {
     "conn-ls-xgk-xgt": {
       "enabled": true,

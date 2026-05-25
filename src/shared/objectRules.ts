@@ -8,6 +8,7 @@ import type {
   StudioTag,
   ValidationIssue
 } from './types';
+import { bindingRefToTagName, tagNameForRole } from './bindingRefs';
 
 export function resolveElementState(element: HmiElement, tags: StudioTag[], now = Date.now()): ResolvedElementState {
   const state: ResolvedElementState = {
@@ -48,7 +49,7 @@ export function getElementActionIntents(element: HmiElement, tags: StudioTag[], 
       }
       intents.push({
         type: action.type,
-        tagName: action.tagName ?? element.bindings?.writeTag ?? element.tagName,
+        tagName: bindingRefToTagName(action.tagRef) ?? action.tagName ?? tagNameForRole(element, 'write') ?? element.tagName,
         value: action.value,
         targetScreenId: action.targetScreenId,
         requireSignature: action.requireSignature ?? element.security?.requireSignature
@@ -56,10 +57,11 @@ export function getElementActionIntents(element: HmiElement, tags: StudioTag[], 
     }
   }
 
-  if (intents.length === 0 && ['button', 'switch'].includes(element.kind) && element.tagName) {
-    const tag = tagByName(tags, element.tagName);
+  const defaultWriteTag = tagNameForRole(element, 'write') ?? element.tagName;
+  if (intents.length === 0 && ['button', 'switch'].includes(element.kind) && defaultWriteTag) {
+    const tag = tagByName(tags, defaultWriteTag);
     const next = tag?.type === 'boolean' ? Number(!tag.value) : element.setValue ?? 1;
-    intents.push({ type: 'tagWrite', tagName: element.tagName, value: next, requireSignature: element.security?.requireSignature });
+    intents.push({ type: 'tagWrite', tagName: defaultWriteTag, value: next, requireSignature: element.security?.requireSignature });
   }
 
   if (intents.length === 0 && element.kind === 'pageLink' && element.targetScreenId) {
@@ -74,13 +76,16 @@ export function validateElementRules(element: HmiElement, tagNames: Set<string>,
   for (const rule of element.rules ?? []) {
     if (rule.conditions.length > 8) issues.push({ severity: 'warning', source: screenName, message: `${element.label} rule "${rule.name}" has more than 8 conditions.` });
     for (const condition of rule.conditions) {
-      if (condition.tagName && !tagNames.has(condition.tagName)) issues.push({ severity: 'error', source: screenName, message: `${element.label} condition references missing tag ${condition.tagName}.` });
+      const tagName = bindingRefToTagName(condition.tagRef) ?? condition.tagName;
+      if (tagName && !tagNames.has(tagName)) issues.push({ severity: 'error', source: screenName, message: `${element.label} condition references missing tag ${tagName}.` });
     }
     for (const effect of rule.effects) {
-      if (effect.tagName && !tagNames.has(effect.tagName)) issues.push({ severity: 'error', source: screenName, message: `${element.label} effect references missing tag ${effect.tagName}.` });
+      const tagName = bindingRefToTagName(effect.tagRef) ?? effect.tagName;
+      if (tagName && !tagNames.has(tagName)) issues.push({ severity: 'error', source: screenName, message: `${element.label} effect references missing tag ${tagName}.` });
     }
     for (const action of rule.actions) {
-      if (action.tagName && !tagNames.has(action.tagName)) issues.push({ severity: 'error', source: screenName, message: `${element.label} action references missing tag ${action.tagName}.` });
+      const tagName = bindingRefToTagName(action.tagRef) ?? action.tagName;
+      if (tagName && !tagNames.has(tagName)) issues.push({ severity: 'error', source: screenName, message: `${element.label} action references missing tag ${tagName}.` });
       if (action.type === 'script' && !action.script?.trim()) issues.push({ severity: 'warning', source: screenName, message: `${element.label} script action has no script selected.` });
     }
   }
@@ -97,7 +102,7 @@ function conditionMatches(condition: ElementCondition, tags: StudioTag[], event?
   if (condition.type === 'always') return true;
   if (condition.type === 'event') return condition.event === event;
   if (condition.type === 'schedule') return true;
-  const tag = tagByName(tags, condition.tagName);
+  const tag = tagByName(tags, bindingRefToTagName(condition.tagRef) ?? condition.tagName);
   if (!tag) return false;
   if (condition.type === 'bit') {
     const active = Boolean(Number(tag.value));
@@ -149,7 +154,8 @@ function applyEffect(state: ResolvedElementState, effect: ElementEffect, element
 }
 
 function effectValue(effect: ElementEffect, tags: StudioTag[]) {
-  return effect.tagName ? tagByName(tags, effect.tagName)?.value : effect.value;
+  const tagName = bindingRefToTagName(effect.tagRef) ?? effect.tagName;
+  return tagName ? tagByName(tags, tagName)?.value : effect.value;
 }
 
 function resolveNumericEffect(effect: ElementEffect, tags: StudioTag[], fallback: number): number {
@@ -163,7 +169,7 @@ function resolveNumericEffect(effect: ElementEffect, tags: StudioTag[], fallback
 }
 
 function resolveRotation(effect: ElementEffect, tags: StudioTag[], now: number): number {
-  if (effect.tagName) return resolveNumericEffect(effect, tags, 0);
+  if (bindingRefToTagName(effect.tagRef) ?? effect.tagName) return resolveNumericEffect(effect, tags, 0);
   const start = toNumber(effect.value, 0);
   const end = toNumber(effect.secondValue, 359);
   const period = Math.max(100, effect.periodMs ?? 1000);

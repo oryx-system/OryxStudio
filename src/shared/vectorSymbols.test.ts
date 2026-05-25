@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ElementKind } from './types';
-import { defaultEditorLibraryPreference, vectorSymbolDefinitions, vectorMetadataForKind } from './vectorSymbols';
+import { defaultEditorLibraryPreference, highPerformanceSymbolDefinitions, isa101StyleGuide, vectorSymbolDefinitions, vectorMetadataForKind } from './vectorSymbols';
 
 describe('vector symbol metadata', () => {
   it('defines unique vector-first metadata for built-in industrial symbols', () => {
@@ -46,5 +46,29 @@ describe('vector symbol metadata', () => {
       expect(definition.preview.thumbnailKind).toBe(definition.elementKind);
       expect(definition.preview.searchTerms.length).toBeGreaterThan(0);
     }
+  });
+
+  it('adds ISA-101 style high-performance symbol metadata', () => {
+    expect(isa101StyleGuide.id).toBe('isa-101-high-performance');
+    expect(highPerformanceSymbolDefinitions.length).toBeGreaterThanOrEqual(16);
+    expect(highPerformanceSymbolDefinitions.every((definition) => definition.styleGuide === 'isa-101')).toBe(true);
+    expect(highPerformanceSymbolDefinitions.map((definition) => definition.id)).toContain('symbol-isa-pump');
+    expect(defaultEditorLibraryPreference.favoriteSymbolIds).toContain('symbol-isa-pump');
+  });
+
+  it('keeps visible library metadata free of mojibake', () => {
+    const brokenPattern = new RegExp([
+      String.fromCharCode(0xfffd),
+      '\\?{2,}',
+      String.fromCharCode(0xf9dd)
+    ].join('|'));
+    const broken = vectorSymbolDefinitions
+      .flatMap((definition) => [
+        definition.label,
+        definition.preview.notes ?? '',
+        ...definition.preview.searchTerms
+      ])
+      .filter((text) => brokenPattern.test(text));
+    expect(broken).toEqual([]);
   });
 });

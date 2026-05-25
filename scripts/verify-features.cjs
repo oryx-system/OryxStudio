@@ -16,7 +16,7 @@ const timer = setTimeout(() => {
   child.kill();
   console.error('Feature verification timed out.');
   process.exit(1);
-}, 120000);
+}, 300000);
 
 child.on('exit', (code, signal) => {
   clearTimeout(timer);

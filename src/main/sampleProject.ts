@@ -15,9 +15,12 @@ import type {
   TemplateDefinition,
   TrendGroup
 } from '../shared/types';
-import { defaultEditorLibraryPreference, vectorSymbolDefinitions } from '../shared/vectorSymbols';
+import { defaultEditorLibraryPreference, highPerformanceSymbolDefinitions, vectorSymbolDefinitions } from '../shared/vectorSymbols';
+import { createPurifiedWaterProject } from './purifiedWaterProject';
 
 export function createSampleProject(): StudioProject {
+  return createPurifiedWaterProject();
+
   const now = Date.now();
   const screens = sampleScreens(now);
   return {
@@ -572,8 +575,42 @@ function sampleSymbols(now: number): SymbolDefinition[] {
         { id: 'tank-number', kind: 'number', x: 35, y: 305, width: 190, height: 52, label: '수위', tagName: '{prefix}.LEVEL' }
       ]
     },
-    ...industrial3dSymbols(now)
+    ...industrial3dSymbols(now),
+    ...highPerformanceSymbols(now)
   ];
+}
+
+function highPerformanceSymbols(now: number): SymbolDefinition[] {
+  return highPerformanceSymbolDefinitions.map((definition) => {
+    const role = definition.bindingRoles.includes('valueTag') ? 'value' : definition.bindingRoles.includes('writeTag') ? 'command' : 'state';
+    const variableName = role === 'value' ? 'PV' : role === 'command' ? 'CMD' : 'STATE';
+    const tagRole = role === 'value' ? 'valueTag' : role === 'command' ? 'writeTag' : 'stateTag';
+    return {
+      id: definition.id,
+      name: definition.label,
+      category: `ISA-101 / ${definition.category}`,
+      description: '고성능 HMI 철학을 참고한 저채도 벡터 심볼입니다. 알람, 품질 이상, 비정상 상태만 의미색으로 강조합니다.',
+      width: definition.defaultWidth,
+      height: definition.defaultHeight,
+      defaultTagPrefix: 'EQ101',
+      variables: [{ name: variableName, type: role === 'value' ? 'number' : 'boolean', role }],
+      updatedAt: now,
+      elements: [
+        {
+          id: `${definition.id}-body`,
+          kind: definition.elementKind,
+          x: 0,
+          y: 0,
+          width: definition.defaultWidth,
+          height: definition.defaultHeight,
+          label: `{prefix} ${definition.label.replace('ISA ', '')}`,
+          tagName: `{prefix}.${variableName}`,
+          color: definition.normalColor,
+          bindings: { [tagRole]: `{prefix}.${variableName}` }
+        }
+      ]
+    };
+  });
 }
 
 function industrial3dSymbols(now: number): SymbolDefinition[] {

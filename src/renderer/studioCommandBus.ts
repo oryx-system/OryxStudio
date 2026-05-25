@@ -11,6 +11,8 @@ export type StudioCommandId =
   | 'edit.copy'
   | 'edit.paste'
   | 'edit.duplicate'
+  | 'edit.copyStyle'
+  | 'edit.pasteStyle'
   | 'object.delete'
   | 'object.group'
   | 'object.ungroup'
@@ -20,6 +22,11 @@ export type StudioCommandId =
   | 'object.unlock'
   | 'object.show'
   | 'object.hide'
+  | 'object.sameWidth'
+  | 'object.sameHeight'
+  | 'object.rotate90'
+  | 'object.flipHorizontal'
+  | 'object.flipVertical'
   | 'align.left'
   | 'align.centerX'
   | 'align.right'
@@ -36,6 +43,7 @@ export type StudioCommandId =
   | 'tabs.connections'
   | 'tabs.screens'
   | 'tabs.symbols'
+  | 'tabs.templates'
   | 'tabs.alarms'
   | 'tabs.trends'
   | 'tabs.recipes'
@@ -73,6 +81,8 @@ const commandIds = new Set<StudioCommandId>([
   'edit.copy',
   'edit.paste',
   'edit.duplicate',
+  'edit.copyStyle',
+  'edit.pasteStyle',
   'object.delete',
   'object.group',
   'object.ungroup',
@@ -82,6 +92,11 @@ const commandIds = new Set<StudioCommandId>([
   'object.unlock',
   'object.show',
   'object.hide',
+  'object.sameWidth',
+  'object.sameHeight',
+  'object.rotate90',
+  'object.flipHorizontal',
+  'object.flipVertical',
   'align.left',
   'align.centerX',
   'align.right',
@@ -98,6 +113,7 @@ const commandIds = new Set<StudioCommandId>([
   'tabs.connections',
   'tabs.screens',
   'tabs.symbols',
+  'tabs.templates',
   'tabs.alarms',
   'tabs.trends',
   'tabs.recipes',

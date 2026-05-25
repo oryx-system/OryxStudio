@@ -58,7 +58,6 @@ export function StudioTitleBar() {
   const theme = useStudioStore((state) => state.theme);
   const setTheme = useStudioStore((state) => state.setTheme);
   const t = createTranslator(locale);
-  const labels = ribbonLabels(locale);
   const themeLabel = locale === 'ko' ? '테마' : 'Theme';
   const themeTitle = locale === 'ko' ? 'Studio UI 테마' : 'Studio UI theme';
 
@@ -152,6 +151,8 @@ export function Ribbon({ activeTab }: { activeTab: RibbonTab }) {
           <RibbonButton icon={<Copy />} label={labels.commands.copy} onClick={() => execute('edit.copy')} />
           <RibbonButton icon={<Clipboard />} label={labels.commands.paste} onClick={() => execute('edit.paste')} />
           <RibbonButton icon={<Copy />} label={labels.commands.duplicate} onClick={() => execute('edit.duplicate')} />
+          <RibbonButton icon={<Palette />} label={labels.commands.copyStyle} onClick={() => execute('edit.copyStyle')} />
+          <RibbonButton icon={<Palette />} label={labels.commands.pasteStyle} onClick={() => execute('edit.pasteStyle')} />
         </RibbonGroup>
         <RibbonGroup label={labels.groups.delete}>
           <RibbonButton icon={<Box />} label={labels.commands.delete} onClick={() => execute('object.delete')} />
@@ -177,7 +178,7 @@ export function Ribbon({ activeTab }: { activeTab: RibbonTab }) {
       <>
         <RibbonGroup label={labels.groups.objects}>
           <RibbonButton icon={<Layers />} label={labels.commands.symbols} onClick={() => execute('tabs.symbols')} />
-          <RibbonButton icon={<LayoutTemplate />} label={labels.commands.templates} onClick={() => execute('tabs.symbols')} />
+          <RibbonButton icon={<LayoutTemplate />} label={labels.commands.templates} onClick={() => execute('tabs.templates')} />
           <RibbonButton icon={<FileImage />} label={labels.commands.images} onClick={() => execute('tabs.resources')} />
           <RibbonButton icon={<Tags />} label={labels.commands.tagDrop} onClick={() => execute('tabs.tagBrowser')} />
         </RibbonGroup>
@@ -212,6 +213,9 @@ export function Ribbon({ activeTab }: { activeTab: RibbonTab }) {
           <RibbonButton icon={<SendToBack />} label={labels.commands.back} onClick={() => execute('object.sendBack')} />
           <RibbonButton icon={<Layers />} label={labels.commands.group} onClick={() => execute('object.group')} />
           <RibbonButton icon={<Box />} label={labels.commands.ungroup} onClick={() => execute('object.ungroup')} />
+          <RibbonButton icon={<Maximize />} label={labels.commands.sameWidth} onClick={() => execute('object.sameWidth')} />
+          <RibbonButton icon={<Maximize />} label={labels.commands.sameHeight} onClick={() => execute('object.sameHeight')} />
+          <RibbonButton icon={<Redo2 />} label={labels.commands.rotate90} onClick={() => execute('object.rotate90')} />
         </RibbonGroup>
         <RibbonGroup label={labels.groups.state}>
           <RibbonButton icon={<Lock />} label={labels.commands.lock} onClick={() => execute('object.lock')} />
@@ -341,7 +345,6 @@ function ribbonLabels(locale: Locale) {
   const ko = locale === 'ko';
   return {
     ribbon: ko ? '리본' : 'Ribbon',
-    theme: ko ? 'Studio 테마' : 'Studio theme',
     planned: ko ? '준비 중' : 'Planned',
     disabled: ko ? '비활성' : 'Disabled',
     plannedMessage: ko ? '기능은 아직 준비 중입니다.' : 'is not ready yet.',
@@ -394,6 +397,8 @@ function ribbonLabels(locale: Locale) {
       copy: ko ? '복사' : 'Copy',
       paste: ko ? '붙여넣기' : 'Paste',
       duplicate: ko ? '복제' : 'Duplicate',
+      copyStyle: ko ? '스타일 복사' : 'Copy Style',
+      pasteStyle: ko ? '스타일 적용' : 'Paste Style',
       delete: ko ? '삭제' : 'Delete',
       tagBrowser: ko ? '태그 브라우저' : 'Tag Browser',
       symbols: ko ? '심볼' : 'Symbols',
@@ -404,7 +409,7 @@ function ribbonLabels(locale: Locale) {
       layoutReset: ko ? '레이아웃 초기화' : 'Reset Layout',
       templates: ko ? '템플릿' : 'Templates',
       images: ko ? '이미지' : 'Images',
-      tagDrop: ko ? '태그 끌어오기' : 'Tag Drop',
+      tagDrop: ko ? '태그 끌어넣기' : 'Tag Drop',
       popupScreen: ko ? '팝업 화면' : 'Popup Screen',
       masterScreen: ko ? '마스터' : 'Master',
       left: ko ? '왼쪽' : 'Left',
@@ -419,6 +424,9 @@ function ribbonLabels(locale: Locale) {
       back: ko ? '뒤로' : 'Send Back',
       group: ko ? '그룹' : 'Group',
       ungroup: ko ? '그룹 해제' : 'Ungroup',
+      sameWidth: ko ? '같은 폭' : 'Same Width',
+      sameHeight: ko ? '같은 높이' : 'Same Height',
+      rotate90: ko ? '90도 회전' : 'Rotate 90',
       lock: ko ? '잠금' : 'Lock',
       unlock: ko ? '잠금 해제' : 'Unlock',
       show: ko ? '보이기' : 'Show',

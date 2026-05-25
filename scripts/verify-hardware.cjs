@@ -22,27 +22,51 @@ async function main() {
   }
 
   const profile = JSON.parse(await fs.readFile(configPath, 'utf8'));
-  const entries = Object.entries(profile.connections ?? {}).filter(([, value]) => value && value.enabled);
-  if (entries.length === 0) {
+  if (profile.hardwareAvailable === false || profile.skip === true) {
     const summary = {
       generatedAt: new Date().toISOString(),
       status: 'skipped',
       profilePath: configPath,
-      message: 'No enabled hardware connections were found in config/ls-xgk.test.json.'
+      message: profile.skipReason ?? 'Hardware profile is present, but the PLC/network is marked unavailable.'
     };
     await writeSummary(summary);
     console.log(summary.message);
     return;
   }
 
-  const results = [];
+  const allEntries = Object.entries(profile.connections ?? {}).filter(([, value]) => value && value.enabled);
+  const skippedResults = allEntries
+    .filter(([, value]) => value.skip === true || value.expectedOnline === false)
+    .map(([connectionId, value]) => ({
+      connectionId,
+      protocol: value.protocol ?? (value.settings?.path ? 'modbus-rtu' : 'modbus-tcp'),
+      status: 'skipped',
+      skippedReason: value.skipReason ?? 'Connection is enabled but marked expectedOnline=false.'
+    }));
+  const entries = allEntries.filter(([, value]) => value.skip !== true && value.expectedOnline !== false);
+  if (entries.length === 0) {
+    const summary = {
+      generatedAt: new Date().toISOString(),
+      status: 'skipped',
+      profilePath: configPath,
+      message: allEntries.length === 0
+        ? 'No enabled hardware connections were found in config/ls-xgk.test.json.'
+        : 'All enabled hardware connections were marked skipped or expectedOnline=false.',
+      results: skippedResults
+    };
+    await writeSummary(summary);
+    console.log(summary.message);
+    return;
+  }
+
+  const results = [...skippedResults];
   for (const [connectionId, config] of entries) {
     results.push(await testConnection(connectionId, config));
   }
 
   const summary = {
     generatedAt: new Date().toISOString(),
-    status: results.some((item) => item.status === 'failed') ? 'failed' : 'passed',
+    status: results.some((item) => item.status === 'failed') ? 'failed' : results.some((item) => item.status === 'passed') ? 'passed' : 'skipped',
     profilePath: configPath,
     results
   };

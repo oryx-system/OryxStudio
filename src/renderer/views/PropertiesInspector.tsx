@@ -1,15 +1,26 @@
-import React from 'react';
+﻿import React from 'react';
 import { Eye, GripVertical, Play, Plus, Settings2, Trash2 } from 'lucide-react';
 import type {
+  BindingRole,
+  DirectAddressBinding,
+  DriverConnection,
   ElementAction,
   ElementCondition,
   ElementEffect,
   ElementRule,
   HmiElement,
   Role,
-  SignatureMeaning
+  SignatureMeaning,
+  AddressBookEntry,
+  RecentAddress,
+  TagDataFormat,
+  TagType,
+  WordOrder
 } from '../../shared/types';
 import { animationPresets, applyAnimationPreset } from '../../shared/authoring';
+import { bindingForRole, bindingRefLabel, bindingRefToTagName, directBindingFromInput, isDirectAddressBinding, setBindingForRole } from '../../shared/bindingRefs';
+import { validateAddress } from '../../shared/address';
+import { elementCaptionText, isCaptionVisibleByDefault } from '../../shared/hmiDisplay';
 import { useStudioStore } from '../store';
 import { createTranslator, type Locale } from '../i18n';
 
@@ -57,6 +68,7 @@ export function PropertiesInspector() {
   const tagNames = tags.map((item) => item.name);
   const availablePresets = animationPresets.filter((preset) => preset.targetKinds.includes(element.kind));
   const presetTag = element.bindings?.stateTag ?? element.bindings?.valueTag ?? element.tagName ?? tagNames[0];
+  const connections = project?.connections ?? [];
 
   function updateRules(nextRules: ElementRule[]) {
     update({ rules: nextRules });
@@ -120,6 +132,12 @@ export function PropertiesInspector() {
       {tab === 'basic' && (
         <section className="inspector-section field-stack dense-fields">
           <label>{t('objectName')}<input value={element.label} onChange={(event) => update({ label: event.target.value })} /></label>
+          <label>{labels.displayCaption}<input value={element.caption ?? element.label} onChange={(event) => update({ caption: event.target.value })} /></label>
+          <div className="check-row">
+            <label><input type="checkbox" checked={element.showCaption ?? isCaptionVisibleByDefault(element.kind)} onChange={(event) => update({ showCaption: event.target.checked })} />{labels.showCaption}</label>
+            <label><input type="checkbox" checked={element.showBindingBadge ?? true} onChange={(event) => update({ showBindingBadge: event.target.checked })} />{labels.showBindingBadge}</label>
+          </div>
+          <div className="property-note">{labels.captionPolicy}: {element.showCaption ?? isCaptionVisibleByDefault(element.kind) ? elementCaptionText(element) : labels.hiddenOnCanvas}</div>
           <div className="four-col">
             <label>X<input type="number" value={Math.round(element.x)} onChange={(event) => update({ x: Number(event.target.value) })} /></label>
             <label>Y<input type="number" value={Math.round(element.y)} onChange={(event) => update({ y: Number(event.target.value) })} /></label>
@@ -129,6 +147,10 @@ export function PropertiesInspector() {
           <div className="two-col">
             <label>{t('rotation')}<input type="number" value={Math.round(element.rotation ?? 0)} onChange={(event) => update({ rotation: Number(event.target.value) })} /></label>
             <label>{t('layer')}<input value={element.layerId ?? 'Main'} onChange={(event) => update({ layerId: event.target.value })} /></label>
+          </div>
+          <div className="check-row">
+            <label><input type="checkbox" checked={Boolean(element.flipX)} onChange={(event) => update({ flipX: event.target.checked })} />{labels.flipHorizontal}</label>
+            <label><input type="checkbox" checked={Boolean(element.flipY)} onChange={(event) => update({ flipY: event.target.checked })} />{labels.flipVertical}</label>
           </div>
           {(element.kind === 'pageLink' || element.targetScreenId) && (
             <label>{t('targetScreen')}
@@ -152,6 +174,17 @@ export function PropertiesInspector() {
           <TagSelect label={t('writeBinding')} value={element.bindings?.writeTag} tags={tagNames} noneLabel={t('none')} onChange={(writeTag) => update({ bindings: { ...element.bindings, writeTag } })} />
           <TagSelect label={t('stateBinding')} value={element.bindings?.stateTag} tags={tagNames} noneLabel={t('none')} onChange={(stateTag) => update({ bindings: { ...element.bindings, stateTag } })} />
           <TagSelect label={labels.imageOrColorTag} value={element.bindings?.imageTag ?? element.bindings?.colorTag} tags={tagNames} noneLabel={t('none')} onChange={(imageTag) => update({ bindings: { ...element.bindings, imageTag } })} />
+          <DirectAddressBinder
+            element={element}
+            connections={connections}
+            labels={labels}
+            onApply={(role, binding) => {
+              const nextBindings = setBindingForRole(element.bindings, role, binding);
+              const nextTagName = role === 'value' || role === 'state' ? bindingRefToTagName(binding) ?? element.tagName : element.tagName;
+              update({ bindings: nextBindings, tagName: nextTagName });
+            }}
+            onClear={(role) => update({ bindings: setBindingForRole(element.bindings, role, undefined) })}
+          />
           {element.kind === 'image' && (
             <>
               <label>{t('imageResource')}
@@ -484,6 +517,137 @@ function ActionRows({
   );
 }
 
+function DirectAddressBinder({
+  element,
+  connections,
+  labels,
+  onApply,
+  onClear
+}: {
+  element: HmiElement;
+  connections: DriverConnection[];
+  labels: InspectorLabels;
+  onApply: (role: BindingRole, binding: DirectAddressBinding) => void;
+  onClear: (role: BindingRole) => void;
+}) {
+  const [role, setRole] = React.useState<BindingRole>('value');
+  const current = bindingForRole(element.bindings, role);
+  const direct = isDirectAddressBinding(current) ? current : undefined;
+  const [connectionId, setConnectionId] = React.useState(direct?.connectionId ?? connections[0]?.id ?? '');
+  const [address, setAddress] = React.useState(direct?.address ?? 'D200');
+  const [dataFormat, setDataFormat] = React.useState<TagDataFormat>(direct?.dataFormat ?? 'uint16');
+  const [wordOrder, setWordOrder] = React.useState<WordOrder>(direct?.wordOrder ?? 'low-high');
+  const [writable, setWritable] = React.useState(Boolean(direct?.writable));
+  const [recentAddresses, setRecentAddresses] = React.useState<RecentAddress[]>(readRecentAddresses);
+  const firstConnectionId = connections[0]?.id ?? '';
+  const selectedConnection = connections.find((connection) => connection.id === connectionId);
+  const addressBook = addressBookEntries(connections, connectionId);
+  const validation = validateAddress(address, selectedConnection?.preset, tagTypeFromDataFormat(dataFormat), dataFormat);
+  const syncKey = direct
+    ? `${element.id}:${role}:${direct.kind}:${direct.connectionId}:${direct.address}:${direct.dataFormat ?? ''}:${direct.wordOrder ?? ''}:${direct.writable ? '1' : '0'}`
+    : `${element.id}:${role}:empty`;
+
+  React.useEffect(() => {
+    if (direct) {
+      setConnectionId(direct.connectionId);
+      setAddress(direct.address);
+      setDataFormat(direct.dataFormat ?? 'uint16');
+      setWordOrder(direct.wordOrder ?? 'low-high');
+      setWritable(Boolean(direct.writable));
+    } else if (firstConnectionId) {
+      setConnectionId((previous) => previous || firstConnectionId);
+    }
+  }, [syncKey, firstConnectionId]);
+
+  function apply() {
+    if (!connectionId || !address.trim()) return;
+    const binding = directBindingFromInput({ connectionId, address, dataFormat, wordOrder, writable });
+    onApply(role, binding);
+    const nextRecent = rememberRecentAddress({ connectionId, address: binding.address, dataFormat, wordOrder, usedAt: Date.now() }, recentAddresses);
+    setRecentAddresses(nextRecent);
+  }
+
+  return (
+    <div className="direct-address-binder">
+      <header>
+        <strong>{labels.directAddress}</strong>
+        <span>{labels.directAddressHelp}</span>
+      </header>
+      <div className="two-col">
+        <label>{labels.bindingRole}
+          <select value={role} onChange={(event) => setRole(event.target.value as BindingRole)}>
+            {bindingRoles.map((item) => <option key={item} value={item}>{labels.bindingRoleLabels[item]}</option>)}
+          </select>
+        </label>
+        <label>{labels.connection}
+          <select value={connectionId} onChange={(event) => setConnectionId(event.target.value)}>
+            {connections.map((connection) => <option key={connection.id} value={connection.id}>{connection.name}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="three-col">
+        <label>{labels.address}<input value={address} placeholder="D200" onChange={(event) => setAddress(event.target.value.toUpperCase())} /></label>
+        <label>{labels.dataFormat}
+          <select value={dataFormat} onChange={(event) => setDataFormat(event.target.value as TagDataFormat)}>
+            {dataFormats.map((format) => <option key={format} value={format}>{format}</option>)}
+          </select>
+        </label>
+        <label>{labels.wordOrder}
+          <select value={wordOrder} onChange={(event) => setWordOrder(event.target.value as WordOrder)}>
+            <option value="low-high">low-high</option>
+            <option value="high-low">high-low</option>
+          </select>
+        </label>
+      </div>
+      <div className="two-col">
+        <label>{labels.addressSelect}
+          <select
+            value=""
+            onChange={(event) => {
+              const option = addressBook.find((item) => item.id === event.target.value);
+              if (!option) return;
+              setAddress(option.address);
+              setDataFormat(option.dataFormat);
+              setWordOrder(option.wordOrder ?? 'low-high');
+            }}
+          >
+            <option value="">{labels.customAddress}</option>
+            {addressBook.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+          </select>
+        </label>
+        <label>{labels.recentAddress}
+          <select
+            value=""
+            onChange={(event) => {
+              const option = recentAddresses.find((item) => recentAddressId(item) === event.target.value);
+              if (!option) return;
+              setConnectionId(option.connectionId);
+              setAddress(option.address);
+              setDataFormat(option.dataFormat);
+              setWordOrder(option.wordOrder ?? 'low-high');
+            }}
+          >
+            <option value="">{labels.noRecentAddress}</option>
+            {recentAddresses.map((entry) => <option key={recentAddressId(entry)} value={recentAddressId(entry)}>{entry.connectionId} / {entry.address} / {entry.dataFormat}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className={`address-validation ${validation.severity}`}>
+        {validation.message}
+        {validation.normalized && validation.normalized !== address && <span>{labels.normalizedAddress}: {validation.normalized}</span>}
+      </div>
+      <div className="direct-address-actions">
+        <label className="check-inline"><input type="checkbox" checked={writable} onChange={(event) => setWritable(event.target.checked)} />{labels.writable}</label>
+        <button type="button" onClick={apply}>{labels.applyDirectAddress}</button>
+        <button type="button" onClick={() => onClear(role)}>{labels.clearBinding}</button>
+      </div>
+      <div className="property-note">
+        {direct ? `${labels.currentBinding}: ${bindingRefLabel(direct, connections)}` : labels.noDirectAddressBinding}
+      </div>
+    </div>
+  );
+}
+
 function TagSelect({ label, value, tags, noneLabel, onChange }: { label?: string; value?: string; tags: string[]; noneLabel: string; onChange: (value?: string) => void }) {
   const control = (
     <select value={value ?? ''} onChange={(event) => onChange(event.target.value || undefined)}>
@@ -493,6 +657,62 @@ function TagSelect({ label, value, tags, noneLabel, onChange }: { label?: string
   );
   return label ? <label>{label}{control}</label> : control;
 }
+
+const recentAddressStorageKey = 'oryx-recent-direct-addresses';
+
+function addressBookEntries(connections: DriverConnection[], connectionId: string): AddressBookEntry[] {
+  const targetConnections = connectionId ? connections.filter((connection) => connection.id === connectionId) : connections;
+  return targetConnections.flatMap((connection) => {
+    const xgk = connection.preset === 'ls-xgk-xgt-tcp' || connection.preset === 'ls-xgk-modbus-tcp' || connection.preset === 'ls-xgk-modbus-rtu';
+    const base = xgk
+      ? [
+          { area: 'memory-word' as const, address: 'D200', dataFormat: 'uint16' as const, label: `${connection.name} / D200 / uint16`, description: 'XGK D 영역 워드 예시' },
+          { area: 'memory-word' as const, address: 'D202', dataFormat: 'real32' as const, label: `${connection.name} / D202 / real32`, description: 'XGK D 영역 REAL 예시' },
+          { area: 'memory-bit' as const, address: 'P0000', dataFormat: 'bool' as const, label: `${connection.name} / P0000 / bool`, description: 'XGK P 영역 비트 예시' },
+          { area: 'memory-bit' as const, address: 'M0000', dataFormat: 'bool' as const, label: `${connection.name} / M0000 / bool`, description: 'XGK M 영역 비트 예시' }
+        ]
+      : [
+          { area: 'holding-register' as const, address: '40001', dataFormat: 'uint16' as const, label: `${connection.name} / 40001 / uint16`, description: 'Modbus holding register 예시' },
+          { area: 'holding-register' as const, address: '40003', dataFormat: 'real32' as const, label: `${connection.name} / 40003 / real32`, description: 'Modbus REAL 예시' }
+        ];
+    return base.map((entry) => ({
+      ...entry,
+      id: `${connection.id}:${entry.address}:${entry.dataFormat}`,
+      connectionId: connection.id,
+      wordOrder: 'low-high' as const
+    }));
+  });
+}
+
+function readRecentAddresses(): RecentAddress[] {
+  try {
+    const raw = localStorage.getItem(recentAddressStorageKey);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.slice(0, 8) : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberRecentAddress(entry: RecentAddress, previous: RecentAddress[]): RecentAddress[] {
+  const id = recentAddressId(entry);
+  const next = [entry, ...previous.filter((item) => recentAddressId(item) !== id)].slice(0, 8);
+  localStorage.setItem(recentAddressStorageKey, JSON.stringify(next));
+  return next;
+}
+
+function recentAddressId(entry: RecentAddress): string {
+  return `${entry.connectionId}:${entry.address}:${entry.dataFormat}:${entry.wordOrder ?? 'low-high'}`;
+}
+
+function tagTypeFromDataFormat(dataFormat: TagDataFormat): TagType {
+  if (dataFormat === 'bool') return 'boolean';
+  if (dataFormat === 'string') return 'string';
+  return 'number';
+}
+
+const bindingRoles: BindingRole[] = ['value', 'state', 'write', 'alarm', 'quality', 'color', 'image', 'text'];
+const dataFormats: TagDataFormat[] = ['bool', 'uint16', 'int16', 'uint32', 'int32', 'real32', 'string'];
 
 function normalizeConditionType(type: ElementCondition['type']): Partial<ElementCondition> {
   if (type === 'always') return { type, tagName: undefined, operator: undefined, value: undefined, secondValue: undefined };
@@ -575,6 +795,13 @@ function inspectorLabels(locale: Locale) {
     lockedBanner: ko ? '잠금 상태: 이동, 크기 변경, 삭제가 제한됩니다.' : 'Locked: move, resize, and delete are restricted.',
     hiddenBanner: ko ? '숨김 상태: Preview/Runtime에서 표시되지 않습니다.' : 'Hidden: not rendered in Preview/Runtime.',
     imageOrColorTag: ko ? '이미지/색상 태그' : 'Image/color tag',
+    displayCaption: ko ? '화면 표시 문구' : 'Display caption',
+    showCaption: ko ? '화면 캡션 표시' : 'Show caption on screen',
+    showBindingBadge: ko ? '보조표시 때 태그/주소 배지 표시' : 'Show tag/address badge in authoring overlay',
+    flipHorizontal: ko ? '좌우 뒤집기' : 'Flip horizontal',
+    flipVertical: ko ? '상하 뒤집기' : 'Flip vertical',
+    captionPolicy: ko ? '캔버스 표시' : 'Canvas display',
+    hiddenOnCanvas: ko ? '숨김' : 'Hidden',
     imageResourceNote: ko ? '리소스 화면에서 PNG/JPG/BMP/SVG 파일을 가져온 뒤 이미지 오브젝트에 연결합니다.' : 'Import PNG/JPG/BMP/SVG in Resources, then bind it to this image object.',
     presetHelp: ko ? '태그와 임계값만 바꾸면 Preview에 바로 반영됩니다.' : 'Change tags and thresholds, then preview immediately.',
     noPreset: ko ? '이 오브젝트에 맞는 preset은 아직 준비 중입니다.' : 'Preset for this object is planned.',
@@ -608,6 +835,33 @@ function inspectorLabels(locale: Locale) {
     scriptExecution: ko ? 'Sandbox 실행' : 'Sandbox execution',
     selectionRequired: ko ? '선택 필요' : 'Selection required',
     screenTransition: ko ? '화면 전환' : 'Screen transition',
+    directAddress: ko ? '직접 PLC 주소' : 'Direct PLC address',
+    directAddressHelp: ko ? '등록 태그 없이 PLC 주소를 바로 바인딩할 수 있습니다.' : 'Bind an object directly to a PLC address without registering a tag first.',
+    bindingRole: ko ? '바인딩 역할' : 'Binding role',
+    connection: ko ? '연결' : 'Connection',
+    address: ko ? '주소' : 'Address',
+    addressSelect: ko ? '주소 선택' : 'Address picker',
+    customAddress: ko ? '직접 입력' : 'Custom input',
+    recentAddress: ko ? '최근 주소' : 'Recent address',
+    noRecentAddress: ko ? '최근 주소 없음' : 'No recent address',
+    normalizedAddress: ko ? '정규화 주소' : 'Normalized',
+    dataFormat: ko ? '데이터 타입' : 'Data type',
+    wordOrder: ko ? '워드 순서' : 'Word order',
+    writable: ko ? '쓰기 허용' : 'Writable',
+    applyDirectAddress: ko ? '직접 주소 적용' : 'Apply direct address',
+    clearBinding: ko ? '바인딩 해제' : 'Clear binding',
+    currentBinding: ko ? '현재 직접 주소' : 'Current direct address',
+    noDirectAddressBinding: ko ? '현재 선택한 역할에는 직접 주소가 없습니다.' : 'No direct address is assigned to this role.',
+    bindingRoleLabels: {
+      value: ko ? '표시값' : 'Value',
+      write: ko ? '쓰기값' : 'Write',
+      state: ko ? '상태' : 'State',
+      text: ko ? '텍스트' : 'Text',
+      color: ko ? '색상' : 'Color',
+      image: ko ? '이미지' : 'Image',
+      alarm: ko ? '알람' : 'Alarm',
+      quality: ko ? '품질' : 'Quality'
+    } satisfies Record<BindingRole, string>,
     effectLabels: {
       visibility: ko ? '가시성' : 'Visibility',
       enabled: ko ? '사용 가능' : 'Enabled',

@@ -21,7 +21,7 @@ export function VectorSymbolThumbnail({ symbol, kind, label, width = 96, height 
   const offsetY = (height - element.height * scale) / 2;
 
   return (
-    <div className="vector-symbol-thumb" title="내장 벡터 심볼">
+    <div className="vector-symbol-thumb" title={symbol?.preview.notes ?? '내장 벡터 심볼'}>
       <Stage width={width} height={height}>
         <Layer listening={false}>
           <Rect width={width} height={height} fill={tokens.thumbnailBg} stroke={tokens.border} cornerRadius={6} />

@@ -21,10 +21,11 @@ export function RuntimeApp() {
     stopRuntime,
     runtimeWriteTag,
     exportRecords,
-    refreshPart11
+    refreshPart11,
+    pushFeedback
   } = useStudioStore();
-  const [username, setUsername] = React.useState('operator');
-  const [password, setPassword] = React.useState('operator');
+  const [username, setUsername] = React.useState('');
+  const [password, setPassword] = React.useState('');
   const [loginFailed, setLoginFailed] = React.useState(false);
   const [pendingWrite, setPendingWrite] = React.useState<{ tagName: string; value: number | string }>();
   const [signaturePassword, setSignaturePassword] = React.useState('');
@@ -46,7 +47,17 @@ export function RuntimeApp() {
     setLoginFailed(!(await login(username, password)));
   }
 
-  if (!project || !screen) return <div className="runtime-shell">Loading runtime...</div>;
+  async function runRuntimeAction(label: string, action: () => Promise<unknown>) {
+    try {
+      const result = await action();
+      pushFeedback({ severity: 'success', source: 'Runtime', message: `${label} 완료`, detail: JSON.stringify(result).slice(0, 300) });
+      await refreshPart11();
+    } catch (error) {
+      pushFeedback({ severity: 'warning', source: 'Runtime', message: `${label} 실패`, detail: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  if (!project || !screen) return <div className="runtime-shell">Runtime 프로젝트를 불러오는 중입니다...</div>;
 
   if (!runtimeSession) {
     return (
@@ -54,11 +65,11 @@ export function RuntimeApp() {
         <form onSubmit={(event) => void submit(event)} className="login-panel">
           <div className="brand-mark">OR</div>
           <h1>Oryx Runtime</h1>
-          <p>Sign in to operate this HMI station.</p>
-          <label>Username<input value={username} onChange={(event) => setUsername(event.target.value)} /></label>
-          <label>Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
-          {loginFailed && <div className="login-error">Login failed.</div>}
-          <button type="submit"><ShieldCheck size={17} />Sign in</button>
+          <p>HMI 운전과 전자기록 조회를 위해 로그인하세요.</p>
+          <label>사용자 ID<input value={username} onChange={(event) => setUsername(event.target.value)} /></label>
+          <label>비밀번호<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+          {loginFailed && <div className="login-error">로그인에 실패했습니다.</div>}
+          <button type="submit"><ShieldCheck size={17} />로그인</button>
         </form>
       </main>
     );
@@ -74,9 +85,9 @@ export function RuntimeApp() {
         <div className={`runtime-status ${runtimeStatus}`}>{runtimeStatus}</div>
         <button onClick={() => void (runtimeStatus === 'running' ? stopRuntime() : startRuntime())}>
           {runtimeStatus === 'running' ? <Square size={16} /> : <Play size={16} />}
-          {runtimeStatus === 'running' ? 'Stop' : 'Start'}
+          {runtimeStatus === 'running' ? '정지' : '시작'}
         </button>
-        <button onClick={() => void logout()}><LogOut size={16} />Logout</button>
+        <button onClick={() => void logout()}><LogOut size={16} />로그아웃</button>
       </header>
       <main className="runtime-main">
         <section className="runtime-canvas">
@@ -92,7 +103,7 @@ export function RuntimeApp() {
           />
         </section>
         <aside className="runtime-side">
-          <Panel title="Driver Health">
+          <Panel title="드라이버 상태">
             {runtimeHealth.map((health) => (
               <div key={health.connectionId} className={`health-row ${health.status}`}>
                 <span>{health.connectionId}</span>
@@ -101,9 +112,9 @@ export function RuntimeApp() {
                 {health.lastError && <small>{health.lastError}</small>}
               </div>
             ))}
-            {runtimeHealth.length === 0 && <div className="muted-copy">Driver health is not available until Runtime starts.</div>}
+            {runtimeHealth.length === 0 && <div className="muted-copy">Runtime 시작 전에는 드라이버 상태가 없습니다.</div>}
           </Panel>
-          <Panel title="Tag Quality">
+          <Panel title="태그 품질">
             {project.tags.map((tag) => (
               <div key={tag.id} className={`quality-row ${tag.quality}`}>
                 <span>{tag.name}</span>
@@ -111,22 +122,27 @@ export function RuntimeApp() {
               </div>
             ))}
           </Panel>
-          <Panel title="Active Alarms">
+          <Panel title="활성 알람">
             {alarmEvents.slice(0, 6).map((alarm) => <div key={alarm.id} className={`mini-alarm ${alarm.severity}`}>{alarm.message}</div>)}
-            {alarmEvents.length === 0 && <div className="muted-copy">No active alarms.</div>}
+            {alarmEvents.length === 0 && <div className="muted-copy">활성 알람이 없습니다.</div>}
           </Panel>
-          <Panel title="Diagnostics">
+          <Panel title="진단">
             {diagnostics.slice(-6).map((item) => <div key={`${item.connectionId}-${item.timestamp}`} className="diag-line">{item.message}</div>)}
-            {diagnostics.length === 0 && <div className="muted-copy">No diagnostics.</div>}
+            {diagnostics.length === 0 && <div className="muted-copy">진단 메시지가 없습니다.</div>}
           </Panel>
-          <Panel title="Audit">
+          <Panel title="감사 로그">
             {auditEvents.slice(0, 5).map((item) => <div key={item.id} className="diag-line">{item.action} - {item.result}</div>)}
           </Panel>
-          <Panel title="Electronic Records">
-            <button className="runtime-export" onClick={() => void exportRecords()}><Download size={14} />Export</button>
+          <Panel title="전자기록">
+            <div className="runtime-panel-actions">
+              <button className="runtime-export" onClick={() => void exportRecords()}><Download size={14} />Export</button>
+              <button className="runtime-export" onClick={() => void runRuntimeAction('변조 감지 리포트', () => window.oryx.records.exportTamperReport())}><ShieldCheck size={14} />Tamper</button>
+              <button className="runtime-export" onClick={() => void runRuntimeAction('DB 백업', () => window.oryx.runtime.backup.create())}><Download size={14} />Backup</button>
+              <button className="runtime-export" onClick={() => void runRuntimeAction('감사 검토', () => window.oryx.audit.review('all', 'Runtime audit trail reviewed from operator panel.', 'accepted'))}>Review</button>
+            </div>
             {electronicRecords.slice(0, 4).map((record) => <div key={record.id} className="diag-line">{record.type} - {record.recordRef}</div>)}
           </Panel>
-          <Panel title="Electronic Signatures">
+          <Panel title="전자서명">
             {electronicSignatures.slice(0, 4).map((signature) => <div key={signature.id} className="diag-line">{signature.signerUsername} - {signature.meaning}</div>)}
           </Panel>
         </aside>
@@ -149,15 +165,15 @@ export function RuntimeApp() {
               })
               .catch((error) => setSignatureError(error instanceof Error ? error.message : String(error)));
           }}>
-            <h2>Electronic Signature</h2>
-            <p>Signing PLC write for {pendingWrite.tagName} = {String(pendingWrite.value)}</p>
-            <label>Username<input value={runtimeSession.username} disabled /></label>
-            <label>Password<input type="password" value={signaturePassword} onChange={(event) => setSignaturePassword(event.target.value)} /></label>
-            <label>Reason<input value={signatureReason} onChange={(event) => setSignatureReason(event.target.value)} /></label>
+            <h2>전자서명</h2>
+            <p>PLC 쓰기: {pendingWrite.tagName} = {String(pendingWrite.value)}</p>
+            <label>사용자 ID<input value={runtimeSession.username} disabled /></label>
+            <label>비밀번호<input type="password" value={signaturePassword} onChange={(event) => setSignaturePassword(event.target.value)} /></label>
+            <label>사유<input value={signatureReason} onChange={(event) => setSignatureReason(event.target.value)} /></label>
             {signatureError && <div className="login-error">{signatureError}</div>}
             <div className="signature-actions">
-              <button type="button" onClick={() => setPendingWrite(undefined)}>Cancel</button>
-              <button type="submit"><ShieldCheck size={16} />Sign and Write</button>
+              <button type="button" onClick={() => setPendingWrite(undefined)}>취소</button>
+              <button type="submit"><ShieldCheck size={16} />서명 후 쓰기</button>
             </div>
           </form>
         </div>

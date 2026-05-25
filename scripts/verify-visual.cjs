@@ -1,4 +1,7 @@
 const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const electronPath = require('electron');
 
 runAll().catch((error) => {
@@ -18,6 +21,9 @@ function runElectron(label, overrides) {
     delete env.VITE_DEV_SERVER_URL;
     if (overrides.ORYX_APP_MODE === undefined) delete env.ORYX_APP_MODE;
     else env.ORYX_APP_MODE = overrides.ORYX_APP_MODE;
+    if (overrides.ORYX_APP_MODE === 'runtime') {
+      env.ORYX_USER_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'oryx-runtime-visual-'));
+    }
 
     console.log(label);
     const child = spawn(electronPath, ['.'], {

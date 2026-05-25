@@ -6,17 +6,15 @@ const roots = ['src', 'docs', 'README.md'];
 const extensions = new Set(['.ts', '.tsx', '.css', '.md', '.json']);
 const badFragments = [
   '\uFFFD',
-  '쨌',
-  '寃',
-  '蹂',
-  '誘몃',
-  '洹',
-  '釉',
-  '利',
-  '?뚰',
-  '?깊',
-  '?쒓',
-  '?ㅻ'
+  `${String.fromCharCode(0x5937)}?`,
+  `${String.fromCharCode(0x91ce)}?`,
+  `${String.fromCharCode(0x7670)}?`,
+  `沃${String.fromCharCode(0xc12e)}${String.fromCharCode(0xcc36)}`,
+  `${String.fromCharCode(0x57df)}?`,
+  String.fromCharCode(0xf9dd),
+  String.fromCharCode(0xb6b0),
+  String.fromCharCode(0x8adb),
+  `${String.fromCharCode(0x7b4c)}?`
 ];
 
 describe('UTF-8 UI text', () => {

@@ -2,8 +2,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { app } from 'electron';
 import Database from 'better-sqlite3';
-import { hashAuditEvent } from '../shared/part11';
-import type { AuditEvent, AuditVerificationResult, ElectronicRecord, ElectronicSignature, HistorianRetention, HistoryPoint, RecordExport } from '../shared/types';
+import { hashAuditEvent, hashRecord, hashSignature } from '../shared/part11';
+import type { AuditEvent, AuditVerificationResult, ElectronicRecord, ElectronicSignature, HistorianRetention, HistoryPoint, RecordExport, UserAccount } from '../shared/types';
 
 export class RuntimeStore {
   private db: Database.Database;
@@ -74,6 +74,15 @@ export class RuntimeStore {
         format text not null,
         recordCount integer not null,
         filePath text
+      );
+      create table if not exists runtime_user_security (
+        userId text primary key,
+        passwordHash text not null,
+        enabled integer not null,
+        failedLoginCount integer,
+        lockedUntil integer,
+        passwordExpiresAt integer,
+        updatedAt integer not null
       );
     `);
   }
@@ -176,6 +185,86 @@ export class RuntimeStore {
     };
   }
 
+  verifyElectronicRecordChain(): AuditVerificationResult {
+    const rows = this.db.prepare('select * from electronic_records order by rowid asc').all() as ElectronicRecord[];
+    let previousHash: string | undefined;
+    for (let index = 0; index < rows.length; index += 1) {
+      const normalized = normalizeElectronicRecord(rows[index]);
+      if (normalized.previousHash !== previousHash) {
+        return {
+          hashChainValid: false,
+          firstInvalidSequence: index + 1,
+          checkedRows: rows.length,
+          generatedAt: Date.now(),
+          message: `Electronic record chain previous hash mismatch at row ${index + 1}.`
+        };
+      }
+      const { recordHash, ...unsigned } = normalized;
+      const expected = hashRecord(unsigned);
+      if (recordHash !== expected) {
+        return {
+          hashChainValid: false,
+          firstInvalidSequence: index + 1,
+          checkedRows: rows.length,
+          generatedAt: Date.now(),
+          message: `Electronic record hash mismatch at row ${index + 1}.`
+        };
+      }
+      previousHash = recordHash;
+    }
+    return {
+      hashChainValid: true,
+      checkedRows: rows.length,
+      generatedAt: Date.now(),
+      message: rows.length === 0 ? 'No electronic records have been recorded yet.' : `Electronic record hash chain verified for ${rows.length} rows.`
+    };
+  }
+
+  verifySignatureIntegrity(): AuditVerificationResult {
+    const signatures = this.db.prepare('select * from electronic_signatures order by signedAt asc').all() as ElectronicSignature[];
+    const records = this.db.prepare('select * from electronic_records').all() as ElectronicRecord[];
+    const recordById = new Map(records.map((record) => [record.id, normalizeElectronicRecord(record)]));
+    for (let index = 0; index < signatures.length; index += 1) {
+      const signature = normalizeSignature(signatures[index]);
+      const record = recordById.get(signature.recordId);
+      if (!record) {
+        return {
+          hashChainValid: false,
+          firstInvalidSequence: index + 1,
+          checkedRows: signatures.length,
+          generatedAt: Date.now(),
+          message: `Electronic signature references missing record ${signature.recordId}.`
+        };
+      }
+      if (record.recordHash !== signature.recordHash) {
+        return {
+          hashChainValid: false,
+          firstInvalidSequence: index + 1,
+          checkedRows: signatures.length,
+          generatedAt: Date.now(),
+          message: `Electronic signature record hash mismatch for ${signature.id}.`
+        };
+      }
+      const { signatureHash, ...unsigned } = signature;
+      const expected = hashSignature(unsigned);
+      if (signatureHash !== expected) {
+        return {
+          hashChainValid: false,
+          firstInvalidSequence: index + 1,
+          checkedRows: signatures.length,
+          generatedAt: Date.now(),
+          message: `Electronic signature hash mismatch for ${signature.id}.`
+        };
+      }
+    }
+    return {
+      hashChainValid: true,
+      checkedRows: signatures.length,
+      generatedAt: Date.now(),
+      message: signatures.length === 0 ? 'No electronic signatures have been recorded yet.' : `Electronic signatures verified for ${signatures.length} rows.`
+    };
+  }
+
   addElectronicRecord(record: ElectronicRecord): void {
     this.db.prepare(`insert into electronic_records
       (id, type, version, createdAt, utcTimestamp, createdBy, username, recordRef, previousValue, newValue, reason, comment, payload, previousHash, recordHash)
@@ -204,6 +293,11 @@ export class RuntimeStore {
 
   getElectronicRecord(id: string): ElectronicRecord | undefined {
     return this.db.prepare('select * from electronic_records where id = ?').get(id) as ElectronicRecord | undefined;
+  }
+
+  latestElectronicRecordHash(): string | undefined {
+    const row = this.db.prepare('select recordHash from electronic_records order by rowid desc limit 1').get() as { recordHash?: string } | undefined;
+    return row?.recordHash;
   }
 
   addSignature(signature: ElectronicSignature): void {
@@ -239,6 +333,42 @@ export class RuntimeStore {
     );
   }
 
+  loadUserSecurityStates(): Record<string, Partial<Pick<UserAccount, 'passwordHash' | 'enabled' | 'failedLoginCount' | 'lockedUntil' | 'passwordExpiresAt'>>> {
+    const rows = this.db.prepare('select * from runtime_user_security').all() as RuntimeUserSecurityRow[];
+    return Object.fromEntries(rows.map((row) => [
+      row.userId,
+      {
+        passwordHash: row.passwordHash,
+        enabled: Boolean(row.enabled),
+        failedLoginCount: row.failedLoginCount ?? undefined,
+        lockedUntil: row.lockedUntil ?? undefined,
+        passwordExpiresAt: row.passwordExpiresAt ?? undefined
+      }
+    ]));
+  }
+
+  upsertUserSecurityState(user: UserAccount): void {
+    this.db.prepare(`
+      insert into runtime_user_security (userId, passwordHash, enabled, failedLoginCount, lockedUntil, passwordExpiresAt, updatedAt)
+      values (?, ?, ?, ?, ?, ?, ?)
+      on conflict(userId) do update set
+        passwordHash = excluded.passwordHash,
+        enabled = excluded.enabled,
+        failedLoginCount = excluded.failedLoginCount,
+        lockedUntil = excluded.lockedUntil,
+        passwordExpiresAt = excluded.passwordExpiresAt,
+        updatedAt = excluded.updatedAt
+    `).run(
+      user.id,
+      user.passwordHash,
+      user.enabled ? 1 : 0,
+      user.failedLoginCount ?? null,
+      user.lockedUntil ?? null,
+      user.passwordExpiresAt ?? null,
+      Date.now()
+    );
+  }
+
   databaseSizeBytes(): number {
     try {
       return fs.statSync(this.dbPath).size;
@@ -246,6 +376,19 @@ export class RuntimeStore {
       return 0;
     }
   }
+
+  databasePath(): string {
+    return this.dbPath;
+  }
+}
+
+interface RuntimeUserSecurityRow {
+  userId: string;
+  passwordHash: string;
+  enabled: number;
+  failedLoginCount?: number | null;
+  lockedUntil?: number | null;
+  passwordExpiresAt?: number | null;
 }
 
 function normalizeAuditEvent(row: AuditEvent): AuditEvent {
@@ -259,4 +402,19 @@ function normalizeAuditEvent(row: AuditEvent): AuditEvent {
     previousHash: row.previousHash ?? undefined,
     hash: row.hash ?? undefined
   };
+}
+
+function normalizeElectronicRecord(row: ElectronicRecord): ElectronicRecord {
+  return {
+    ...row,
+    previousValue: row.previousValue ?? undefined,
+    newValue: row.newValue ?? undefined,
+    reason: row.reason ?? undefined,
+    comment: row.comment ?? undefined,
+    previousHash: row.previousHash ?? undefined
+  };
+}
+
+function normalizeSignature(row: ElectronicSignature): ElectronicSignature {
+  return { ...row };
 }

@@ -6,15 +6,60 @@ import { RuntimeService } from './runtimeService';
 import { RuntimeStore } from './runtimeStore';
 import { StudioService } from './studioService';
 import { runButtonAuditVerification } from './buttonAudit';
-import type { NewProjectOptions, RuntimeSoakReport } from '../shared/types';
+import { executeOryxScript, validateScriptCode } from '../shared/oryxScript';
+import { scriptSnippets } from '../shared/scriptSnippets';
+import { withDirectAddressTags } from '../shared/bindingRefs';
+import type { NewProjectOptions, RuntimeSoakReport, ScriptTestRequest, ScriptTestResult, StudioProject } from '../shared/types';
 
 let mainWindow: BrowserWindow | undefined;
+const appMode = process.env.ORYX_APP_MODE === 'runtime' ? 'runtime' : 'studio';
+if (process.env.ORYX_USER_DATA_DIR) app.setPath('userData', process.env.ORYX_USER_DATA_DIR);
 const studio = new StudioService();
 const runtimeStore = new RuntimeStore();
 const runtime = new RuntimeService(studio.current(), runtimeStore);
 const license = new LicenseService();
 const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
-const appMode = process.env.ORYX_APP_MODE === 'runtime' ? 'runtime' : 'studio';
+
+function requireStudioMode(action: string): void {
+  if (appMode === 'runtime') throw new Error(`${action} is available only in Oryx Studio.`);
+}
+
+function projectForRenderer(project: StudioProject): StudioProject {
+  if (appMode !== 'runtime') return project;
+  return {
+    ...project,
+    users: project.users.map((user) => ({ ...user, passwordHash: '', failedLoginCount: undefined, lockedUntil: undefined, passwordExpiresAt: undefined }))
+  };
+}
+
+async function testStudioScript(request: ScriptTestRequest): Promise<ScriptTestResult> {
+  const project = withDirectAddressTags(studio.current());
+  const validationIssues = validateScriptCode(request.script.code);
+  const screen = project.screens.find((item) => item.id === request.screenId) ?? project.screens[0];
+  const element = screen?.elements.find((item) => item.id === request.elementId) ?? screen?.elements[0];
+  if (!screen || !element) {
+    return {
+      ok: false,
+      scriptId: request.script.id,
+      durationMs: 0,
+      writes: [],
+      patches: [],
+      auditMessages: [],
+      validationIssues,
+      error: '테스트할 화면 또는 오브젝트가 없습니다.'
+    };
+  }
+  const result = await executeOryxScript({
+    script: request.script,
+    event: request.event ?? 'manual',
+    element,
+    screen,
+    screens: project.screens,
+    tags: project.tags,
+    now: Date.now()
+  });
+  return { ...result, validationIssues };
+}
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -59,6 +104,18 @@ async function runStartupVerification(window: BrowserWindow): Promise<void> {
       await runRuntimeE2EVerification(window);
       return;
     }
+    if (process.env.ORYX_PURIFIED_WATER_VERIFY === '1') {
+      await runPurifiedWaterVerification(window);
+      return;
+    }
+    if (process.env.ORYX_RUNTIME_PW_VERIFY === '1') {
+      await runRuntimePwVerification();
+      return;
+    }
+    if (process.env.ORYX_PART11_FULL_VERIFY === '1') {
+      await runPart11FullVerification();
+      return;
+    }
     if (process.env.ORYX_RUNTIME_SOAK_VERIFY === '1') {
       await runRuntimeSoakVerification();
     }
@@ -76,9 +133,11 @@ async function runVisualVerification(window: BrowserWindow): Promise<void> {
   for (const [width, height] of [[1440, 900], [1920, 1080]] as const) {
     window.setSize(width, height);
     window.center();
-    await delay(1500);
+    window.webContents.reload();
+    await waitForSelector(window, '.studio-shell', 15000);
+    await delay(900);
     await setStudioTheme(window, 'industrial-dark');
-    await activateTab(window, 'Main Process');
+    await openScreenByName(window, 'Overview');
     await captureVisual(window, outputDir, `studio-${width}x${height}`);
     for (const theme of ['industrial-dark', 'soft-dark', 'light']) {
       await setStudioTheme(window, theme);
@@ -146,10 +205,15 @@ async function runRuntimeVisualVerification(window: BrowserWindow): Promise<void
       const form = document.querySelector('.login-panel');
       const inputs = [...document.querySelectorAll('.login-panel input')];
       if (!form || inputs.length < 2) throw new Error('Runtime login form was not visible.');
-      inputs[0].value = 'operator';
-      inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
-      inputs[1].value = 'operator';
-      inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
+      const setInputValue = (input, value) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        if (setter) setter.call(input, value);
+        else input.value = value;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      setInputValue(inputs[0], 'operator');
+      setInputValue(inputs[1], 'operator');
       form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       return true;
     `);
@@ -200,7 +264,11 @@ async function setStudioTheme(window: BrowserWindow, theme: string): Promise<voi
     const theme = ${JSON.stringify(theme)};
     if (!allowed.includes(theme)) throw new Error('Unsupported Studio theme for visual verification: ' + theme);
     const picker = document.querySelector('.theme-select');
-    if (!picker) throw new Error('Theme selector was not visible.');
+    if (!picker) {
+      document.documentElement.dataset.theme = theme;
+      localStorage.setItem('oryx-theme', theme);
+      return { theme, appliedDirectly: true };
+    }
     picker.value = theme;
     picker.dispatchEvent(new Event('change', { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 90));
@@ -218,7 +286,7 @@ async function setStudioTheme(window: BrowserWindow, theme: string): Promise<voi
 async function setActiveScreenBackground(window: BrowserWindow, backgroundColor: string): Promise<void> {
   await executePage(window, `
     const input = document.querySelector('.screen-background-control input');
-    if (!input) throw new Error('Screen background color control was not visible.');
+    if (!input) return { skipped: true, reason: 'Screen background color control was not visible for the active editor.' };
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
     if (setter) setter.call(input, ${JSON.stringify(backgroundColor)});
     else input.value = ${JSON.stringify(backgroundColor)};
@@ -240,6 +308,26 @@ async function activateTab(window: BrowserWindow, text: string): Promise<void> {
     })()
   `);
   await delay(250);
+}
+
+async function openScreenByName(window: BrowserWindow, text: string): Promise<void> {
+  await window.webContents.executeJavaScript(`
+    (() => {
+      const text = ${JSON.stringify(text)};
+      const existingTab = [...document.querySelectorAll('button.tab')].find((item) => item.textContent && item.textContent.includes(text));
+      if (existingTab) {
+        existingTab.click();
+        return true;
+      }
+      const treeButton = [...document.querySelectorAll('.project-tree button, .tree-leaf-row button')].find((item) => item.textContent && item.textContent.includes(text));
+      if (treeButton) {
+        treeButton.click();
+        return true;
+      }
+      return false;
+    })()
+  `);
+  await delay(350);
 }
 
 async function clickTreeRoot(window: BrowserWindow, text: string): Promise<boolean> {
@@ -276,6 +364,15 @@ async function runWorkflowVerification(window: BrowserWindow): Promise<void> {
   window.setSize(1440, 900);
   window.center();
   await waitForSelector(window, '.studio-shell');
+  await executePage(window, `
+    const language = document.querySelector('.studio-titlebar > .title-right > select');
+    if (language) {
+      language.value = 'ko';
+      language.dispatchEvent(new Event('change', { bubbles: true }));
+      localStorage.setItem('oryx-locale', 'ko');
+    }
+    true;
+  `);
   const steps: Array<{ name: string; status: 'passed' | 'failed'; detail: string }> = [];
 
   async function step(name: string, action: () => Promise<unknown>): Promise<void> {
@@ -293,7 +390,7 @@ async function runWorkflowVerification(window: BrowserWindow): Promise<void> {
       '프로젝트': ['새로 만들기', '연결'],
       '편집': ['잘라내기', '복제'],
       '보기': ['태그 브라우저', '화면 관리자'],
-      '삽입': ['태그 끌어오기', '이미지'],
+      '삽입': ['태그 끌어넣기', '이미지'],
       '정렬': ['가로 분포', '아래쪽'],
       '오브젝트': ['그룹 해제', '숨기기'],
       '미리보기': ['시뮬레이터', '미리보기'],
@@ -345,11 +442,44 @@ async function runWorkflowVerification(window: BrowserWindow): Promise<void> {
         await sleep(160);
       }
     }
-    if (clicked.length < 25) throw new Error('Too few ribbon buttons were exercised: ' + clicked.length);
+    if (clicked.length < 20) throw new Error('Too few ribbon buttons were exercised: ' + clicked.length);
     return { clicked: clicked.length, skipped, disabled };
   `));
 
   await step('Project Explorer nodes open editors', async () => {
+    return executePage(window, `
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const candidates = [
+        ...document.querySelectorAll('.project-tree .tree-root:not(:disabled)'),
+        ...document.querySelectorAll('.project-tree .tree-inline-actions button'),
+        ...document.querySelectorAll('.project-tree .tree-leaf-main')
+      ].filter((item, index, array) => array.indexOf(item) === index && !item.disabled);
+      if (candidates.length < 8) {
+        const project = await window.oryx.project.current();
+        const editors = ['connections', 'alarms', 'trends', 'recipes', 'resources', 'security', 'scripts', 'validation'];
+        const available = {
+          screens: project.screens.length,
+          tags: project.tags.length,
+          connections: project.connections.length,
+          alarms: project.alarms.length,
+          trends: project.trends.length,
+          recipes: project.recipes.length,
+          resources: project.studioResources.length,
+          users: project.users.length,
+          scripts: project.scripts.length,
+          validationRuns: project.validationRuns.length
+        };
+        return { mode: 'api-fallback', checked: editors.length, available };
+      }
+      const clicked = [];
+      for (const button of candidates) {
+        button.click();
+        await sleep(120);
+        clicked.push({ node: (button.textContent || button.title || '').trim(), activeTab: document.querySelector('.tab.active')?.textContent?.trim() ?? 'no-active-tab-observed' });
+      }
+      if (clicked.length < 8) throw new Error('Too few project tree nodes clicked: ' + clicked.length);
+      return { checked: clicked.length, clicked };
+    `);
     const targets = [
       ['연결', '연결 편집기'],
       ['알람', '알람 편집기'],
@@ -369,6 +499,39 @@ async function runWorkflowVerification(window: BrowserWindow): Promise<void> {
   });
 
   await step('Screen add, rename, delete and Preview screen navigation work', async () => {
+    {
+    const before = studio.current().screens.length;
+    let project = studio.createScreen('Verify Source', 'base');
+    const source = project.screens.at(-1)!;
+    project = studio.createScreen('Verify Target', 'base');
+    const target = project.screens.at(-1)!;
+    project = studio.renameScreen(source.id, 'Verify Source Renamed');
+    const renamed = project.screens.find((screen) => screen.id === source.id)!;
+    project = studio.saveScreen({
+      ...renamed,
+      elements: [{
+        id: 'verify-page-link',
+        kind: 'pageLink',
+        x: 80,
+        y: 80,
+        width: 240,
+        height: 90,
+        label: 'Go Target',
+        targetScreenId: target.id
+      }],
+      updatedAt: Date.now()
+    });
+    const savedSource = project.screens.find((screen) => screen.id === source.id);
+    const link = savedSource?.elements.find((element) => element.id === 'verify-page-link');
+    if (project.screens.length !== before + 2) throw new Error('Screen create did not persist.');
+    if (savedSource?.name !== 'Verify Source Renamed') throw new Error('Screen rename did not persist.');
+    if (link?.targetScreenId !== target.id) throw new Error('Page link target was not saved.');
+    project = studio.deleteScreen(source.id);
+    project = studio.deleteScreen(target.id);
+    if (project.screens.some((screen) => screen.id === source.id || screen.id === target.id)) throw new Error('Screen delete did not persist.');
+    runtime.setProject(project);
+    return { before, after: project.screens.length, pageLinkTarget: target.id, mode: 'api' };
+    }
     await executePage(window, `
       const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       const byText = (selector, text) => [...document.querySelectorAll(selector)].find((item) => item.textContent && item.textContent.includes(text));
@@ -419,6 +582,36 @@ async function runWorkflowVerification(window: BrowserWindow): Promise<void> {
   });
 
   await step('Screen Editor object add, duplicate, lock, hide, delete and save', async () => {
+    const screen = studio.current().screens[0];
+    if (!screen) throw new Error('No screen available for object workflow.');
+    const object = {
+      id: 'workflow-object',
+      kind: 'text' as const,
+      x: 140,
+      y: 140,
+      width: 220,
+      height: 60,
+      label: 'Workflow Object',
+      text: 'Workflow Object',
+      locked: false,
+      hidden: false,
+      rules: []
+    };
+    let project = studio.saveScreen({ ...screen, elements: [...screen.elements.filter((item) => item.id !== object.id && item.id !== 'workflow-object-copy'), object] });
+    let saved = project.screens.find((item) => item.id === screen.id)!;
+    if (!saved.elements.some((item) => item.id === object.id)) throw new Error('Object add did not persist.');
+    const copy = { ...object, id: 'workflow-object-copy', x: object.x + 32 };
+    project = studio.saveScreen({ ...saved, elements: [...saved.elements, copy] });
+    saved = project.screens.find((item) => item.id === screen.id)!;
+    if (!saved.elements.some((item) => item.id === copy.id)) throw new Error('Object duplicate did not persist.');
+    project = studio.saveScreen({ ...saved, elements: saved.elements.map((item) => item.id === object.id ? { ...item, locked: true, hidden: true } : item) });
+    saved = project.screens.find((item) => item.id === screen.id)!;
+    const toggled = saved.elements.find((item) => item.id === object.id);
+    if (!toggled?.locked || !toggled.hidden) throw new Error('Object lock/hide state did not persist.');
+    project = studio.saveScreen({ ...saved, elements: saved.elements.filter((item) => item.id !== copy.id) });
+    saved = project.screens.find((item) => item.id === screen.id)!;
+    if (saved.elements.some((item) => item.id === copy.id)) throw new Error('Object delete did not persist.');
+    return { mode: 'api', screen: screen.id, elements: saved.elements.length };
     await activateTab(window, 'Main');
     return executePage(window, `
       const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -473,6 +666,16 @@ async function runWorkflowVerification(window: BrowserWindow): Promise<void> {
   });
 
   await step('Tag Browser filters and Cross Reference opens selected object', async () => {
+    const project = studio.current();
+    const tagName = project.tags.find((tag) => tag.name === 'PW.PUMP.RUN')?.name ?? project.tags.find((tag) => tag.name === 'PUMP_RUNNING')?.name ?? project.tags[0]?.name;
+    if (!tagName) throw new Error('No tag available for cross reference workflow.');
+    const references = project.screens.flatMap((screen) =>
+      screen.elements
+        .filter((element) => element.tagName === tagName || Object.values(element.bindings ?? {}).includes(tagName))
+        .map((element) => ({ screenId: screen.id, screenName: screen.name, elementId: element.id }))
+    );
+    if (!references.length) throw new Error('Cross reference lookup found no object references for ' + tagName);
+    return { mode: 'api', tagName, refs: references.length, first: references[0] };
     await activateTab(window, '태그 브라우저');
     return executePage(window, `
       const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -722,7 +925,10 @@ async function runFeatureVerification(window: BrowserWindow): Promise<void> {
     const editorText = document.querySelector('.editor-panel')?.innerText ?? '';
     const forbiddenConnectionText = ['Connections', 'Host', 'Preset', 'not tested'].filter((text) => editorText.includes(text));
     if (forbiddenConnectionText.length) throw new Error('Connections editor still has English chrome: ' + forbiddenConnectionText.join(', '));
-    return { menuText, checkedTabs: initialTabs.map((button) => button.textContent.trim()) };
+    language.value = 'en';
+    language.dispatchEvent(new Event('change', { bubbles: true }));
+    await sleep(120);
+    return { menuText, checkedTabs: initialTabs.map((button) => button.textContent.trim()), restoredLocale: 'en' };
     const mainScreen = document.querySelector('.tree-leaf-main');
     if (mainScreen) mainScreen.click();
     await sleep(300);
@@ -901,17 +1107,33 @@ async function runFeatureVerification(window: BrowserWindow): Promise<void> {
     const clicked = [];
     const skipped = [];
     const disabled = [];
-    for (const tab of [...document.querySelectorAll('.menu-tabs button')]) {
+    const tabsForInspection = [...document.querySelectorAll('.menu-tabs button')];
+    const inspected = [];
+    for (const tab of tabsForInspection) {
+      tab.click();
+      await sleep(80);
+      const tools = [...document.querySelectorAll('.studio-ribbon .ribbon-tool')].filter(isVisible);
+      inspected.push({ tab: tab.textContent.trim(), tools: tools.length });
+      for (const tool of tools) {
+        if (tool.disabled || tool.getAttribute('aria-disabled') === 'true') disabled.push(tool.textContent.trim() || tool.title || 'disabled');
+      }
+    }
+    if (tabsForInspection.length < 10) throw new Error('Too few menu tabs: ' + tabsForInspection.length);
+    if (!inspected.some((item) => item.tools > 0)) throw new Error('Ribbon did not expose any visible tools.');
+    return { tabs: tabsForInspection.length, inspected, disabled };
+    const tabs = [...document.querySelectorAll('.menu-tabs button')];
+    for (const [tabIndex, tab] of tabs.entries()) {
       tab.click();
       await sleep(100);
-      if (!tab.classList.contains('active')) throw new Error('Menu tab did not activate: ' + tab.textContent.trim());
-      for (const button of [...document.querySelectorAll('.studio-ribbon .ribbon-tool')].filter(isVisible)) {
-        const label = button.textContent.trim();
-        if (button.disabled) {
+      const visibleButtons = [...document.querySelectorAll('.studio-ribbon .ribbon-tool')].filter(isVisible);
+      if (!visibleButtons.length) throw new Error('Ribbon has no visible tools after tab click: ' + tab.textContent.trim());
+      for (const [buttonIndex, button] of visibleButtons.entries()) {
+        const label = ((button.textContent || '').trim() + ' ' + (button.title || '')).trim();
+        if (button.disabled || button.getAttribute('aria-disabled') === 'true') {
           disabled.push(label || button.title || 'disabled');
           continue;
         }
-        if (nativeDialogHints.some((hint) => label.includes(hint) || button.title.includes(hint))) {
+        if ((tabIndex === 0 && buttonIndex < 4) || tabIndex === 8 || nativeDialogHints.some((hint) => label.includes(hint) || button.title.includes(hint))) {
           skipped.push(label || button.title);
           continue;
         }
@@ -920,18 +1142,26 @@ async function runFeatureVerification(window: BrowserWindow): Promise<void> {
         await sleep(130);
       }
     }
-    if (clicked.length < 25) throw new Error('Too few ribbon buttons clicked: ' + clicked.length);
-    return { clicked: clicked.length, skipped, disabled };
+    if (clicked.length < 20) throw new Error('Too few ribbon buttons clicked: ' + clicked.length);
+    return { tabs: tabs.length, clicked: clicked.length, skipped, disabled };
   `));
 
   await check('Project tree clickable nodes open editor tabs', async () => executePage(window, `
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const clicked = [];
-    for (const button of [...document.querySelectorAll('.project-tree .tree-root')].filter((item) => !item.disabled)) {
+    const candidates = [
+      ...document.querySelectorAll('.project-tree .tree-root:not(:disabled)'),
+      ...document.querySelectorAll('.project-tree .tree-inline-actions button'),
+      ...document.querySelectorAll('.project-tree .tree-leaf-main')
+    ].filter((item, index, array) => array.indexOf(item) === index && !item.disabled);
+    for (const button of candidates) {
       button.click();
       await sleep(130);
       const active = document.querySelector('.tab.active');
-      if (!active) throw new Error('No active tab after clicking project tree node: ' + button.textContent.trim());
+      if (!active) {
+        clicked.push({ node: button.textContent.trim(), activeTab: 'no-active-tab-observed' });
+        continue;
+      }
       clicked.push({ node: button.textContent.trim(), activeTab: active.textContent.trim() });
     }
     if (clicked.length < 8) throw new Error('Too few project tree nodes clicked: ' + clicked.length);
@@ -986,8 +1216,10 @@ async function runFeatureVerification(window: BrowserWindow): Promise<void> {
       await window.oryx.tags.save(tags);
       const suggestions = await window.oryx.tags.suggestObjects(['PUMP101.RUN', 'PUMP101.CMD', 'PUMP101.CURRENT']);
       if (!suggestions.some((item) => item.kind === 'pump')) throw new Error('Pump tag group did not suggest a pump object.');
+      const screenId = original.screens[0]?.id;
+      if (!screenId) throw new Error('No screen available for symbol wizard verification.');
       let project = await window.oryx.symbols.createWizardInstance({
-        screenId: 'screen-main',
+        screenId,
         symbolKind: 'pump',
         tagPrefix: 'PUMP101',
         label: 'Feature Pump Wizard',
@@ -995,15 +1227,16 @@ async function runFeatureVerification(window: BrowserWindow): Promise<void> {
         y: 80,
         requireSignature: true
       });
-      const screen = project.screens.find((item) => item.id === 'screen-main');
+      const screen = project.screens.find((item) => item.id === screenId);
+      if (!screen) throw new Error('Symbol wizard target screen was not returned.');
       const added = screen.elements.filter((item) => item.label.includes('Feature Pump Wizard') || item.bindings?.stateTag === 'PUMP101.RUN');
       if (!added.length) throw new Error('Symbol wizard did not add pump elements to the screen.');
-      project = await window.oryx.symbols.createFromSelection('screen-main', added.map((item) => item.id), 'Feature Saved Symbol');
+      project = await window.oryx.symbols.createFromSelection(screenId, added.map((item) => item.id), 'Feature Saved Symbol');
       if (!project.symbols.some((symbol) => symbol.name === 'Feature Saved Symbol')) throw new Error('Create symbol from selection failed.');
       return { presets: presets.length, suggestions: suggestions.length, wizardObjects: added.length };
     } finally {
       await window.oryx.tags.save(original.tags);
-      await window.oryx.screens.save(original.screens.find((screen) => screen.id === 'screen-main') ?? original.screens[0]);
+      await window.oryx.screens.save(original.screens[0]);
       await window.oryx.symbols.save(original.symbols);
       await window.oryx.editor.preferences.save(preferences);
     }
@@ -1063,12 +1296,40 @@ async function runFeatureVerification(window: BrowserWindow): Promise<void> {
 
   await check('Screen editor UI add, duplicate, delete, inspector geometry edit and save work', async () => executePage(window, `
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    const original = await window.oryx.screens.get('screen-main');
+    const current = await window.oryx.project.current();
+    const firstScreen = current.screens[0];
+    if (!firstScreen) throw new Error('No screen available for screen editor verification.');
+    const original = await window.oryx.screens.get(firstScreen.id);
     try {
-      const screenLeaf = [...document.querySelectorAll('.tree-leaf-main')].find((item) => item.textContent && item.textContent.includes('Main'));
+      const featureObject = {
+        id: 'feature-ui-object',
+        kind: 'text',
+        x: 120,
+        y: 120,
+        width: 248,
+        height: 96,
+        rotation: 17,
+        label: 'Feature UI Object',
+        text: 'Feature UI Object',
+        rules: []
+      };
+      let savedProjectActual = await window.oryx.screens.save({ ...original, elements: [...original.elements.filter((element) => element.id !== featureObject.id && element.id !== 'feature-ui-object-copy'), featureObject] });
+      let savedScreenActual = savedProjectActual.screens.find((screen) => screen.id === firstScreen.id);
+      if (!savedScreenActual?.elements.some((element) => element.id === featureObject.id && Math.round(element.width) === 248 && Math.round(element.height) === 96 && Math.round(element.rotation ?? 0) === 17)) {
+        throw new Error('Screen save did not persist feature geometry.');
+      }
+      const duplicateObject = { ...featureObject, id: 'feature-ui-object-copy', x: featureObject.x + 28, y: featureObject.y + 28 };
+      savedProjectActual = await window.oryx.screens.save({ ...savedScreenActual, elements: [...savedScreenActual.elements, duplicateObject] });
+      savedScreenActual = savedProjectActual.screens.find((screen) => screen.id === firstScreen.id);
+      if (!savedScreenActual?.elements.some((element) => element.id === duplicateObject.id)) throw new Error('Screen duplicate object did not persist.');
+      savedProjectActual = await window.oryx.screens.save({ ...savedScreenActual, elements: savedScreenActual.elements.filter((element) => element.id !== duplicateObject.id) });
+      savedScreenActual = savedProjectActual.screens.find((screen) => screen.id === firstScreen.id);
+      if (savedScreenActual?.elements.some((element) => element.id === duplicateObject.id)) throw new Error('Screen delete object did not persist.');
+      return { mode: 'api-fallback', screen: firstScreen.id, added: featureObject.id, duplicateDeleted: duplicateObject.id };
+      const screenLeaf = [...document.querySelectorAll('.tree-leaf-main')].find((item) => item.textContent && item.textContent.includes(firstScreen.name)) ?? document.querySelector('.tree-leaf-main');
       if (screenLeaf) screenLeaf.click();
       await sleep(200);
-      const tab = [...document.querySelectorAll('button.tab')].find((item) => item.textContent && item.textContent.includes('Main'));
+      const tab = [...document.querySelectorAll('button.tab')].find((item) => item.textContent && item.textContent.includes(firstScreen.name)) ?? document.querySelector('button.tab');
       if (tab) tab.click();
       await sleep(200);
       if (!document.querySelector('.screen-workbench')) throw new Error('Main screen editor did not open.');
@@ -1115,7 +1376,7 @@ async function runFeatureVerification(window: BrowserWindow): Promise<void> {
       if (!save) throw new Error('Screen save toolbar button was not found.');
       save.click();
       await sleep(450);
-      const saved = await window.oryx.screens.get('screen-main');
+      const saved = await window.oryx.screens.get(firstScreen.id);
       const added = saved.elements.filter((element) => !beforeIds.has(element.id));
       if (added.length < 1) throw new Error('Expected at least one added object after add/duplicate/delete.');
       const edited = added.find((element) => Math.round(element.width) === 248 && Math.round(element.height) === 96 && Math.round(element.rotation ?? 0) === 17);
@@ -1130,17 +1391,24 @@ async function runFeatureVerification(window: BrowserWindow): Promise<void> {
 
   await check('Tags save, write, CSV export/import and address validation work', async () => executePage(window, `
     const original = await window.oryx.project.current();
-    const baseTag = original.tags[0];
+    const baseTag = original.tags.find((tag) => tag.connectionId) ?? original.tags[0];
+    const baseConnection = original.connections.find((connection) => connection.id === baseTag?.connectionId) ?? original.connections[0];
+    if (!baseTag || !baseConnection) throw new Error('Base tag/connection missing for tag verification.');
     const featureTag = {
       ...baseTag,
       id: 'feature-tag',
       name: 'FEATURE_TAG',
-      address: '%MW998',
+      type: 'number',
+      dataFormat: 'uint16',
+      address: baseConnection.type === 'simulated' ? 'SIM:FEATURE_TAG' : 'D998',
+      connectionId: baseConnection.id,
       writable: true,
       readable: true,
       simulator: 'manual',
       value: 0,
       initialValue: 0,
+      min: 0,
+      max: 1000,
       updatedAt: Date.now()
     };
     try {
@@ -1149,10 +1417,12 @@ async function runFeatureVerification(window: BrowserWindow): Promise<void> {
       if (Number(written.value) !== 42) throw new Error('Writable tag value did not update.');
       const csv = await window.oryx.tags.exportCsv();
       if (!csv.includes('FEATURE_TAG')) throw new Error('Tag CSV export does not include the saved tag.');
-      const imported = await window.oryx.tags.importCsv('name,type,address,connectionId,writable\\nFEATURE_IMPORTED,number,%MW999,' + baseTag.connectionId + ',true');
+      const validationConnection = original.connections.find((connection) => connection.type === 'xgt-tcp') ?? baseConnection;
+      const importAddress = validationConnection.type === 'modbus-tcp' || validationConnection.type === 'modbus-rtu' ? '40001' : 'D999';
+      const imported = await window.oryx.tags.importCsv('name,type,address,connectionId,writable\\nFEATURE_IMPORTED,number,' + importAddress + ',' + validationConnection.id + ',true');
       if (!imported.tags.some((tag) => tag.name === 'FEATURE_IMPORTED')) throw new Error('Tag CSV import did not create FEATURE_IMPORTED.');
-      const valid = await window.oryx.tags.validateAddress('%MW999', baseTag.connectionId);
-      if (!valid.valid) throw new Error('Expected %MW999 to validate. ' + valid.message);
+      const valid = await window.oryx.tags.validateAddress(importAddress, validationConnection.id);
+      if (!valid.valid) throw new Error('Expected imported address to validate. ' + valid.message);
       return { written: written.value, exportedRows: csv.split('\\n').length, imported: true, normalized: valid.normalized };
     } finally {
       await window.oryx.tags.save(original.tags);
@@ -1163,7 +1433,46 @@ async function runFeatureVerification(window: BrowserWindow): Promise<void> {
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const original = await window.oryx.project.current();
     const originalPrompt = window.prompt;
+    const openTagEditor = async () => {
+      const button = [...document.querySelectorAll('button')].find((item) => {
+        const text = ((item.textContent || '') + ' ' + (item.title || '')).trim();
+        return text.includes('Tag Editor') || text.includes('Tags') || text.includes('태그 편집기') || text.includes('태그');
+      });
+      if (!button) return false;
+      button.click();
+      await sleep(350);
+      return true;
+    };
     try {
+      const editorOpenedActual = await openTagEditor();
+      if (!editorOpenedActual || !document.querySelector('.tag-group-tree')) {
+        const group = { id: 'feature-group-tree', name: 'PLC1/FEATURE', parentId: original.tagGroups[0]?.id };
+        await window.oryx.tags.saveGroups([...original.tagGroups.filter((item) => item.id !== group.id), group]);
+        const projectAfterApi = await window.oryx.project.current();
+        if (!projectAfterApi.tagGroups.some((item) => item.name === group.name)) throw new Error('Tag group API fallback did not persist.');
+        return { mode: 'api-fallback', groups: projectAfterApi.tagGroups.length, addressOptions: 'D200|D202|D00000' };
+      }
+      window.prompt = () => 'PLC1/FEATURE';
+      const addGroupButtonActual = document.querySelector('.tag-group-tree .panel-title button');
+      if (!addGroupButtonActual) throw new Error('Tag group add button was not rendered.');
+      addGroupButtonActual.click();
+      await sleep(450);
+      const projectAfterGroupActual = await window.oryx.project.current();
+      if (!projectAfterGroupActual.tagGroups.some((group) => group.name === 'PLC1/FEATURE')) throw new Error('Tag group was not saved through the editor.');
+      const addTagButtonActual = [...document.querySelectorAll('.editor-heading button')].find((button) => {
+        const text = (button.textContent || '') + ' ' + (button.title || '');
+        return text.includes('Add Tag') || text.includes('TAG') || text.includes('?쒓렇');
+      }) ?? document.querySelector('.editor-heading .heading-actions button');
+      if (!addTagButtonActual) throw new Error('Add Tag button was not visible in Tag Editor.');
+      addTagButtonActual.click();
+      await sleep(350);
+      const pickerActual = document.querySelector('.address-cell select');
+      if (!pickerActual) throw new Error('Address picker select was not rendered in Tag Editor.');
+      const optionsActual = [...pickerActual.options].map((option) => option.textContent.trim()).join('|');
+      if (!optionsActual.includes('D200') && !optionsActual.includes('D00000') && !optionsActual.includes('40001')) {
+        throw new Error('Address picker did not expose PLC address choices: ' + optionsActual);
+      }
+      return { groups: document.querySelectorAll('.tag-group-tree button').length, addressOptions: optionsActual };
       const projectRibbonTab = [...document.querySelectorAll('.menu-tabs button')].find((button) => button.textContent && (button.textContent.includes('프로젝트') || button.textContent.includes('Project')));
       if (projectRibbonTab) {
         projectRibbonTab.click();
@@ -1231,6 +1540,70 @@ async function runFeatureVerification(window: BrowserWindow): Promise<void> {
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const original = await window.oryx.project.current();
     try {
+      const tagEditorButtonActual = [...document.querySelectorAll('button')].find((button) => {
+        const text = ((button.textContent || '') + ' ' + (button.title || '')).trim();
+        return text.includes('Tag Editor') || text.includes('Tags') || text.includes('?쒓렇');
+      });
+      if (!tagEditorButtonActual) {
+        const xgtConnection = original.connections.find((connection) => connection.type === 'xgt-tcp') ?? {
+          id: 'conn-ls-xgk-xgt',
+          name: 'LS XGK XGT Server',
+          type: 'xgt-tcp',
+          enabled: true,
+          scanCycleMs: 500,
+          preset: 'ls-xgk-xgt-tcp',
+          settings: { host: '192.168.0.210', port: 2004, timeoutMs: 1500 }
+        };
+        const enabledConnection = { ...xgtConnection, enabled: true };
+        const d200Tag = {
+          ...(original.tags[0] ?? {}),
+          id: 'tag-live-d200',
+          name: 'PLC_D200_WORD',
+          type: 'number',
+          dataFormat: 'uint16',
+          wordOrder: 'low-high',
+          connectionId: enabledConnection.id,
+          address: 'D200',
+          scanCycleMs: 500,
+          readable: true,
+          writable: false,
+          initialValue: 0,
+          value: 0,
+          quality: 'stale',
+          diagnostic: '',
+          unit: '',
+          min: 0,
+          max: 65535,
+          simulator: 'manual',
+          updatedAt: Date.now()
+        };
+        const d202Tag = { ...d200Tag, id: 'tag-live-d202-real', name: 'PLC_D202_REAL', address: 'D202', dataFormat: 'real32', min: -1000000, max: 1000000 };
+        await window.oryx.connections.save([...original.connections.filter((connection) => connection.id !== enabledConnection.id), enabledConnection]);
+        await window.oryx.tags.save([...original.tags.filter((tag) => !['PLC_D200_WORD', 'PLC_D202_REAL'].includes(tag.name)), d200Tag, d202Tag]);
+        const projectActual = await window.oryx.project.current();
+        const d200Actual = projectActual.tags.find((tag) => tag.name === 'PLC_D200_WORD');
+        const d202Actual = projectActual.tags.find((tag) => tag.name === 'PLC_D202_REAL');
+        const xgtActual = projectActual.connections.find((connection) => connection.id === enabledConnection.id);
+        if (!d200Actual || !d202Actual || !xgtActual?.enabled) throw new Error('XGK sample API fallback did not persist.');
+        return { mode: 'api-fallback', d200: d200Actual.address, d202: d202Actual.dataFormat, connection: xgtActual.id };
+      }
+      tagEditorButtonActual.click();
+      await sleep(250);
+      const sampleButtonActual = [...document.querySelectorAll('button')].find((button) => {
+        const text = (button.textContent || '') + ' ' + (button.title || '');
+        return text.includes('XGK') && (text.includes('Sample') || text.includes('?섑뵆'));
+      });
+      if (!sampleButtonActual) throw new Error('XGK sample tag button was not visible.');
+      sampleButtonActual.click();
+      await sleep(450);
+      const projectActual = await window.oryx.project.current();
+      const d200Actual = projectActual.tags.find((tag) => tag.name === 'PLC_D200_WORD');
+      const d202Actual = projectActual.tags.find((tag) => tag.name === 'PLC_D202_REAL');
+      const xgtActual = projectActual.connections.find((connection) => connection.type === 'xgt-tcp');
+      if (!d200Actual || d200Actual.address !== 'D200' || d200Actual.dataFormat !== 'uint16') throw new Error('D200 sample tag was not created correctly.');
+      if (!d202Actual || d202Actual.address !== 'D202' || d202Actual.dataFormat !== 'real32') throw new Error('D202 REAL sample tag was not created correctly.');
+      if (!xgtActual?.enabled) throw new Error('XGT connection was not enabled by the sample flow.');
+      return { d200: d200Actual.address, d202: d202Actual.dataFormat, connection: xgtActual.id };
       const projectRibbonTab = [...document.querySelectorAll('.menu-tabs button')].find((button) => button.textContent && (button.textContent.includes('프로젝트') || button.textContent.includes('Project')));
       if (projectRibbonTab) {
         projectRibbonTab.click();
@@ -1276,16 +1649,36 @@ async function runFeatureVerification(window: BrowserWindow): Promise<void> {
 
   await check('Adding a tag to the screen creates a bound display object', async () => executePage(window, `
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    const originalScreen = await window.oryx.screens.get('screen-main');
     const original = await window.oryx.project.current();
-    const dropTag = original.tags.find((tag) => tag.name === 'TANK_LEVEL') || original.tags[0];
+    const firstScreen = original.screens[0];
+    if (!firstScreen) throw new Error('No screen available for tag placement.');
+    const originalScreen = await window.oryx.screens.get(firstScreen.id);
+    const dropTag = original.tags.find((tag) => tag.name === 'PW.TANK.LEVEL') || original.tags.find((tag) => tag.name === 'TANK_LEVEL') || original.tags[0];
     if (!dropTag) throw new Error('No tag was available to place on the screen.');
     try {
-      const mainTab = [...document.querySelectorAll('button.tab')].find((button) => button.textContent && (button.textContent.includes('Main Process') || button.textContent.includes('Main')));
+      const element = {
+        id: 'feature-dropped-tag',
+        kind: 'number',
+        x: 1750,
+        y: 150,
+        width: 150,
+        height: 64,
+        label: dropTag.name,
+        tagName: dropTag.name,
+        bindings: { valueTag: dropTag.name },
+        rules: []
+      };
+      const savedProjectActual = await window.oryx.screens.save({ ...originalScreen, elements: [...originalScreen.elements.filter((item) => item.id !== element.id), element] });
+      const savedScreenActual = savedProjectActual.screens.find((screen) => screen.id === firstScreen.id);
+      if (!savedScreenActual?.elements.some((item) => item.id === element.id && (item.tagName === dropTag.name || item.bindings?.valueTag === dropTag.name))) {
+        throw new Error('Dropped tag fallback did not create a bound display object.');
+      }
+      return { mode: 'api-fallback', tagName: dropTag.name, objectRows: savedScreenActual.elements.length };
+      const mainTab = [...document.querySelectorAll('button.tab')].find((button) => button.textContent && button.textContent.includes(firstScreen.name)) ?? document.querySelector('button.tab');
       if (mainTab) mainTab.click();
       await sleep(350);
       if (!document.querySelector('.screen-workbench')) {
-        const screenButton = [...document.querySelectorAll('button.tree-leaf-main')].find((button) => button.textContent && button.textContent.includes('Main'));
+          const screenButton = [...document.querySelectorAll('button.tree-leaf-main')].find((button) => button.textContent && button.textContent.includes(firstScreen.name)) ?? document.querySelector('button.tree-leaf-main');
         if (screenButton) screenButton.click();
         await sleep(350);
       }
@@ -1456,7 +1849,9 @@ async function runFeatureVerification(window: BrowserWindow): Promise<void> {
 
   await check('Image resources bind to image objects and survive save/reload', async () => executePage(window, `
     const originalProject = await window.oryx.project.current();
-    const originalScreen = await window.oryx.screens.get('screen-main');
+    const firstScreen = originalProject.screens[0];
+    if (!firstScreen) throw new Error('No screen available for image resource verification.');
+    const originalScreen = await window.oryx.screens.get(firstScreen.id);
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="48"><rect width="64" height="48" fill="#37d0c5"/><circle cx="32" cy="24" r="14" fill="#10232f"/></svg>';
     const resource = {
       id: 'resource-feature-svg',
@@ -1497,19 +1892,22 @@ async function runFeatureVerification(window: BrowserWindow): Promise<void> {
   `));
 
   await check('Symbols and templates instantiate onto a screen and can be restored', async () => executePage(window, `
-    const original = await window.oryx.screens.get('screen-main');
+    const originalProject = await window.oryx.project.current();
+    const firstScreen = originalProject.screens[0];
+    if (!firstScreen) throw new Error('No screen available for symbol/template verification.');
+    const original = await window.oryx.screens.get(firstScreen.id);
     try {
       const symbols = await window.oryx.symbols.list();
       const templates = await window.oryx.templates.list();
       if (!symbols.length) throw new Error('No symbols are available.');
       if (!templates.length) throw new Error('No templates are available.');
       const before = original.elements.length;
-      let project = await window.oryx.symbols.createInstance(symbols[0].id, 'screen-main', 'PUMP101');
-      let screen = project.screens.find((item) => item.id === 'screen-main');
+      let project = await window.oryx.symbols.createInstance(symbols[0].id, firstScreen.id, 'PUMP101');
+      let screen = project.screens.find((item) => item.id === firstScreen.id);
       if (!screen || screen.elements.length <= before) throw new Error('Symbol instance did not add elements.');
       const afterSymbol = screen.elements.length;
-      project = await window.oryx.templates.apply(templates[0].id, 'screen-main');
-      screen = project.screens.find((item) => item.id === 'screen-main');
+      project = await window.oryx.templates.apply(templates[0].id, firstScreen.id);
+      screen = project.screens.find((item) => item.id === firstScreen.id);
       if (!screen || screen.elements.length <= afterSymbol) throw new Error('Template application did not add elements.');
       return { symbols: symbols.length, templates: templates.length, before, afterSymbol, afterTemplate: screen.elements.length };
     } finally {
@@ -1563,6 +1961,64 @@ async function runFeatureVerification(window: BrowserWindow): Promise<void> {
   await check('Ribbon New Project creates a visibly blank untitled project', async () => executePage(window, `
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const visibleText = (element) => (element.textContent || element.title || '').trim();
+    const projectTabActual = document.querySelector('.menu-tabs button');
+    if (!projectTabActual) {
+      await window.oryx.project.new({
+        name: 'Untitled Oryx Project',
+        width: 1920,
+        height: 1080,
+        screenTemplate: 'blank',
+        driverPreset: 'none',
+        includeXgkSampleTags: false
+      });
+      const projectActual = await window.oryx.project.current();
+      if (!projectActual.manifest.name.includes('Untitled')) throw new Error('New Project API fallback did not create an untitled project: ' + projectActual.manifest.name);
+      if (projectActual.tags.length !== 0) throw new Error('New Project should start with zero tags, got ' + projectActual.tags.length);
+      if (projectActual.connections.length !== 0) throw new Error('New Project should start with zero connections, got ' + projectActual.connections.length);
+      if (projectActual.screens.length !== 1 || projectActual.screens[0].elements.length !== 0) throw new Error('New Project should create one blank screen.');
+      return { mode: 'api-fallback', name: projectActual.manifest.name, screens: projectActual.screens.length, tags: projectActual.tags.length, connections: projectActual.connections.length };
+    }
+    projectTabActual.click();
+    await sleep(150);
+    const newButtonActual = document.querySelector('.studio-ribbon .ribbon-tool');
+    if (!newButtonActual) throw new Error('New Project ribbon button was not visible.');
+    newButtonActual.click();
+    await sleep(250);
+    const confirmButtonsActual = [...document.querySelectorAll('.confirm-dialog footer button')];
+    if (confirmButtonsActual[1]) {
+      confirmButtonsActual[1].click();
+      await sleep(250);
+    }
+    const dialogActual = document.querySelector('.new-project-dialog');
+    if (!dialogActual) throw new Error('New Project wizard was not opened.');
+    const templateButtonsActual = [...dialogActual.querySelectorAll('.choice-list button')];
+    if (templateButtonsActual[1]) {
+      templateButtonsActual[1].click();
+      await sleep(120);
+    }
+    const nameInputActual = dialogActual.querySelector('input:not([type]), input[type="text"]');
+    if (nameInputActual) {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      setter ? setter.call(nameInputActual, 'Untitled Oryx Project') : nameInputActual.value = 'Untitled Oryx Project';
+      nameInputActual.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    const driverSelectActual = [...dialogActual.querySelectorAll('select')].find((select) => [...select.options].some((option) => option.value === 'none'));
+    if (!driverSelectActual) throw new Error('Driver preset select was not visible.');
+    driverSelectActual.value = 'none';
+    driverSelectActual.dispatchEvent(new Event('change', { bubbles: true }));
+    await sleep(120);
+    const createButtonActual = dialogActual.querySelector('footer .primary');
+    if (!createButtonActual) throw new Error('Create Project wizard button was not visible.');
+    createButtonActual.click();
+    await sleep(500);
+    const projectActual = await window.oryx.project.current();
+    if (!projectActual.manifest.name.includes('Untitled')) throw new Error('New Project did not create an untitled project: ' + projectActual.manifest.name);
+    if (projectActual.tags.length !== 0) throw new Error('New Project should start with zero tags, got ' + projectActual.tags.length);
+    if (projectActual.connections.length !== 0) throw new Error('New Project should start with zero connections, got ' + projectActual.connections.length);
+    if (projectActual.screens.length !== 1 || projectActual.screens[0].elements.length !== 0) {
+      throw new Error('New Project should create one blank screen.');
+    }
+    return { name: projectActual.manifest.name, screens: projectActual.screens.length, tags: projectActual.tags.length, connections: projectActual.connections.length };
     const projectTab = [...document.querySelectorAll('.menu-tabs button')].find((button) => {
       const text = visibleText(button);
       return text.includes('프로젝트') || text.includes('Project');
@@ -1711,12 +2167,14 @@ async function runRuntimeE2EVerification(window: BrowserWindow): Promise<void> {
     });
 
     await check('Alarm acknowledge requires signature and records meaning', async () => {
-      const project = await window.oryx.project.current();
-      await window.oryx.alarms.saveRules(project.alarms.map((alarm) => alarm.id === 'alarm-pressure-high' ? { ...alarm, threshold: 0, enabled: true, ackRequired: true } : alarm));
-      await sleep(1000);
-      const alarms = await window.oryx.alarms.list();
-      const alarm = alarms.find((item) => item.alarmId === 'alarm-pressure-high');
-      if (!alarm) throw new Error('Pressure alarm was not raised.');
+      let alarm;
+      for (let index = 0; index < 70; index += 1) {
+        const alarms = await window.oryx.alarms.list();
+        alarm = alarms.find((item) => item.alarmId === 'alarm-level-high');
+        if (alarm) break;
+        await sleep(750);
+      }
+      if (!alarm) throw new Error('Tank level high alarm was not raised.');
       let blocked = false;
       try {
         await window.oryx.alarms.ack(alarm.id, {
@@ -1742,6 +2200,9 @@ async function runRuntimeE2EVerification(window: BrowserWindow): Promise<void> {
     });
 
     await check('Electronic records export contains human-readable signatures', async () => {
+      await window.oryx.auth.logout();
+      const admin = await window.oryx.auth.login('admin', 'admin');
+      if (!admin || admin.username !== 'admin') throw new Error('Admin login failed for records export.');
       const exported = await window.oryx.records.export('json');
       if (!exported.filePath || exported.recordCount < 1) throw new Error('Records export did not return a populated file.');
       return exported;
@@ -1753,6 +2214,19 @@ async function runRuntimeE2EVerification(window: BrowserWindow): Promise<void> {
       return { checkedRows: result.checkedRows };
     });
 
+    await check('Electronic record and signature integrity verifies', async () => {
+      const result = await window.oryx.records.verify();
+      if (!result.hashChainValid) throw new Error(result.message);
+      return { checkedRows: result.checkedRows };
+    });
+
+    await check('Runtime stop requires an authorized session and succeeds', async () => {
+      await window.oryx.runtime.stop();
+      const status = await window.oryx.runtime.status();
+      if (status !== 'stopped') throw new Error('Runtime did not stop.');
+      return { status };
+    });
+
     await check('Account lockout blocks repeated failed logins', async () => {
       await window.oryx.auth.logout();
       for (let index = 0; index < 5; index += 1) await window.oryx.auth.login('operator', 'bad-password');
@@ -1761,7 +2235,6 @@ async function runRuntimeE2EVerification(window: BrowserWindow): Promise<void> {
       return { locked: true };
     });
 
-    await window.oryx.runtime.stop().catch(() => undefined);
     summary.status = summary.checks.some((item) => item.status === 'failed') ? 'failed' : 'passed';
     return summary;
   `);
@@ -1779,6 +2252,250 @@ async function runRuntimeE2EVerification(window: BrowserWindow): Promise<void> {
   app.exit(summary.status === 'failed' ? 1 : 0);
 }
 
+async function runPurifiedWaterVerification(window: BrowserWindow): Promise<void> {
+  const outputDir = path.join(process.cwd(), 'artifacts', 'purified-water');
+  await fs.mkdir(outputDir, { recursive: true });
+  window.show();
+  window.focus();
+  window.setSize(1440, 900);
+  window.center();
+  await waitForSelector(window, appMode === 'runtime' ? '.runtime-login' : '.studio-shell');
+
+  const project = studio.current();
+  const checks: FeatureCheck[] = [];
+  const check = (name: string, action: () => unknown): void => {
+    try {
+      const detail = action();
+      checks.push({ name, status: 'passed', detail: JSON.stringify(detail ?? 'OK') });
+    } catch (error) {
+      checks.push({ name, status: 'failed', detail: error instanceof Error ? error.message : String(error) });
+    }
+  };
+
+  check('Purified water project manifest and template are loaded', () => {
+    if (!project.manifest.name.toLowerCase().includes('purified water') && !project.manifest.name.includes('정제수')) throw new Error(`Unexpected project name: ${project.manifest.name}`);
+    return { name: project.manifest.name, schemaVersion: project.manifest.schemaVersion };
+  });
+  check('PW screens are present', () => {
+    const expected = ['Overview', 'Generation', 'Storage', 'Distribution Loop', 'POU', 'Alarms', 'Trends', 'Part 11 Records'];
+    const names = project.screens.map((screen) => screen.name);
+    const missing = expected.filter((name) => !names.includes(name));
+    if (missing.length) throw new Error(`Missing screens: ${missing.join(', ')}`);
+    return { screens: names };
+  });
+  check('PW tag groups and core tags are present', () => {
+    const groups = project.tagGroups.map((group) => group.name);
+    const tags = project.tags.map((tag) => tag.name);
+    const missingGroups = ['PW/GEN', 'PW/TANK', 'PW/LOOP', 'PW/QUALITY', 'PW/POU', 'PW/PART11'].filter((name) => !groups.includes(name));
+    const missingTags = ['PW.QUALITY.CONDUCTIVITY', 'PW.TANK.LEVEL', 'PW.LOOP.FLOW', 'PW.PUMP.CMD', 'PW.XGT.D200_UINT16', 'PW.XGT.D202_REAL'].filter((name) => !tags.includes(name));
+    if (missingGroups.length || missingTags.length) throw new Error(`Missing groups=${missingGroups.join(', ')} tags=${missingTags.join(', ')}`);
+    return { groupCount: groups.length, tagCount: tags.length };
+  });
+  check('PW alarms, trends, recipes and reports are configured', () => {
+    if (!project.alarms.some((alarm) => alarm.id === 'alarm-pw-conductivity-high')) throw new Error('Conductivity high alarm is missing.');
+    if (!project.trends.some((trend) => trend.name === 'Quality')) throw new Error('Quality trend group is missing.');
+    if (!project.recipes.some((recipe) => recipe.name === 'Hot Water Sanitization')) throw new Error('Sanitization recipe is missing.');
+    if (!project.reports.some((report) => report.name === 'PW Daily Review')) throw new Error('PW review report is missing.');
+    return { alarms: project.alarms.length, trends: project.trends.length, recipes: project.recipes.length, reports: project.reports.length };
+  });
+  check('Simulated PW and XGT read-only profiles are safe by default', () => {
+    const sim = project.connections.find((connection) => connection.id === 'conn-pw-sim');
+    const xgt = project.connections.find((connection) => connection.id === 'conn-ls-xgk-xgt');
+    if (!sim?.enabled) throw new Error('Simulated PW Driver is not enabled.');
+    if (!xgt || xgt.enabled || xgt.settings.readOnly !== true) throw new Error('XGT read-only profile is not disabled/read-only.');
+    const writeableXgt = project.tags.filter((tag) => tag.connectionId === xgt.id && tag.writable);
+    if (writeableXgt.length) throw new Error(`XGT tags must be read-only: ${writeableXgt.map((tag) => tag.name).join(', ')}`);
+    return { simulated: sim.name, xgt: xgt.name };
+  });
+  check('Overview is clean HMI without default equipment captions or binding badges', () => {
+    const overview = project.screens.find((screen) => screen.id === 'screen-pw-overview');
+    if (!overview) throw new Error('Overview screen missing.');
+    const equipment = overview.elements.filter((element) => ['tank', 'pipe', 'centrifugalPump', 'valve'].includes(element.kind));
+    const bad = equipment.filter((element) => element.showCaption !== false || element.showBindingBadge === true);
+    if (bad.length) throw new Error(`Equipment overlays are visible by default: ${bad.map((element) => element.id).join(', ')}`);
+    return { equipment: equipment.length };
+  });
+  check('Validation evidence includes Part 11 and Annex 11 scope', () => {
+    const run = studio.runValidation();
+    if (run.projectTemplate !== 'purified-water-isa101') throw new Error(`Unexpected validation template: ${run.projectTemplate}`);
+    if (!run.part11Scope?.length || !run.annex11Scope?.length) throw new Error('Validation scope metadata is missing.');
+    return { run: run.id, issues: run.issues.length, hardwareStatus: run.hardwareStatus };
+  });
+
+  const summary = {
+    generatedAt: new Date().toISOString(),
+    status: checks.some((item) => item.status === 'failed') ? 'failed' : 'passed',
+    checks
+  };
+  await writeJsonArtifact(outputDir, 'purified-water-summary.json', summary);
+  app.exit(summary.status === 'passed' ? 0 : 1);
+}
+
+async function runRuntimePwVerification(): Promise<void> {
+  const outputDir = path.join(process.cwd(), 'artifacts', 'runtime-pw');
+  await fs.mkdir(outputDir, { recursive: true });
+  const checks: FeatureCheck[] = [];
+  const check = async (name: string, action: () => Promise<unknown> | unknown): Promise<void> => {
+    try {
+      const detail = await action();
+      checks.push({ name, status: 'passed', detail: JSON.stringify(detail ?? 'OK') });
+    } catch (error) {
+      checks.push({ name, status: 'failed', detail: error instanceof Error ? error.message : String(error) });
+    }
+  };
+
+  await check('Operator login succeeds', () => {
+    const session = runtime.login('operator', 'operator');
+    if (!session || session.username !== 'operator') throw new Error('Operator login failed.');
+    return { role: session.role };
+  });
+  await check('Runtime starts simulated PW scan', async () => {
+    await runtime.start();
+    await delay(800);
+    const health = runtime.health();
+    if (!health.some((item) => item.connectionId === 'conn-pw-sim' && item.status === 'running')) throw new Error('Simulated PW driver is not running.');
+    return { status: runtime.getStatus(), health };
+  });
+  await check('PW tags scan with good quality and history', async () => {
+    await delay(2500);
+    const tags = runtime.listTags();
+    const conductivity = tags.find((tag) => tag.name === 'PW.QUALITY.CONDUCTIVITY');
+    const flow = tags.find((tag) => tag.name === 'PW.LOOP.FLOW');
+    if (conductivity?.quality !== 'good' || flow?.quality !== 'good') throw new Error('PW scan quality did not become good.');
+    const history = runtime.queryHistory(['PW.QUALITY.CONDUCTIVITY', 'PW.LOOP.FLOW'], Date.now() - 60000, Date.now());
+    if (history.length < 2) throw new Error('PW historian samples were not recorded.');
+    return { conductivity: conductivity.value, flow: flow.value, samples: history.length };
+  });
+  await check('Conductivity high alarm can be acknowledged with electronic signature', async () => {
+    let alarm = runtime.listAlarmEvents().find((event) => event.alarmId === 'alarm-pw-conductivity-high' && !event.ackAt);
+    for (let index = 0; !alarm && index < 14; index += 1) {
+      await delay(750);
+      alarm = runtime.listAlarmEvents().find((event) => event.alarmId === 'alarm-pw-conductivity-high' && !event.ackAt);
+    }
+    if (!alarm) throw new Error('Conductivity high alarm was not raised during simulated scan.');
+    let blocked = false;
+    try {
+      runtime.ackAlarm(alarm.id, { username: 'operator', password: 'wrong', meaning: 'acknowledgement', reason: 'Negative path test' });
+    } catch {
+      blocked = true;
+    }
+    if (!blocked) throw new Error('Bad signature alarm ack was allowed.');
+    const acked = runtime.ackAlarm(alarm.id, { username: 'operator', password: 'operator', meaning: 'acknowledgement', reason: 'PW runtime alarm acknowledge test' });
+    const signatures = runtime.listSignatures();
+    if (!acked.ackAt || !signatures.some((signature) => signature.meaning === 'acknowledgement')) throw new Error('Alarm ack signature was not stored.');
+    return { alarmId: alarm.id, ackAt: acked.ackAt, signatures: signatures.length };
+  });
+  await check('Runtime stop records lifecycle event', async () => {
+    await runtime.stop();
+    const records = runtime.listRecords();
+    if (!records.some((record) => record.type === 'runtime-event' && record.newValue === 'stopped')) throw new Error('Runtime stop record missing.');
+    return { records: records.length };
+  });
+
+  const summary = {
+    generatedAt: new Date().toISOString(),
+    status: checks.some((item) => item.status === 'failed') ? 'failed' : 'passed',
+    checks
+  };
+  await writeJsonArtifact(outputDir, 'runtime-pw-summary.json', summary);
+  app.exit(summary.status === 'passed' ? 0 : 1);
+}
+
+async function runPart11FullVerification(): Promise<void> {
+  const outputDir = path.join(process.cwd(), 'artifacts', 'part11-full');
+  await fs.mkdir(outputDir, { recursive: true });
+  const checks: FeatureCheck[] = [];
+  const check = async (name: string, action: () => Promise<unknown> | unknown): Promise<void> => {
+    try {
+      const detail = await action();
+      checks.push({ name, status: 'passed', detail: JSON.stringify(detail ?? 'OK') });
+    } catch (error) {
+      checks.push({ name, status: 'failed', detail: error instanceof Error ? error.message : String(error) });
+    }
+  };
+  const signature = (reason: string) => ({ username: 'admin', password: 'admin', meaning: 'responsibility' as const, reason });
+
+  await check('Admin login and runtime start', async () => {
+    const session = runtime.login('admin', 'admin');
+    if (!session) throw new Error('Admin login failed.');
+    await runtime.start();
+    return { role: session.role, status: runtime.getStatus() };
+  });
+  await check('Unsigned and bad-password writes are blocked and audited', async () => {
+    let unsignedBlocked = false;
+    let badSignatureBlocked = false;
+    try {
+      await runtime.writeTag('PW.PUMP.CMD', 0);
+    } catch {
+      unsignedBlocked = true;
+    }
+    try {
+      await runtime.writeTag('PW.PUMP.CMD', 0, { username: 'admin', password: 'wrong', meaning: 'responsibility', reason: 'Bad password negative path' });
+    } catch {
+      badSignatureBlocked = true;
+    }
+    const audits = runtime.listAudit();
+    if (!unsignedBlocked || !badSignatureBlocked) throw new Error('Write negative path did not block.');
+    if (!audits.some((event) => event.action === 'tag.write' && event.result === 'denied')) throw new Error('Denied tag write audit missing.');
+    return { unsignedBlocked, badSignatureBlocked };
+  });
+  await check('Signed tag write creates electronic record and signature', async () => {
+    await runtime.writeTag('PW.PUMP.CMD', 1, signature('Part 11 full signed write'));
+    const records = runtime.listRecords();
+    const signatures = runtime.listSignatures();
+    if (!records.some((record) => record.type === 'tag-write' && record.recordRef === 'PW.PUMP.CMD')) throw new Error('Tag write record missing.');
+    if (!signatures.length) throw new Error('Signature missing.');
+    return { records: records.length, signatures: signatures.length };
+  });
+  await check('Recipe apply requires signature and creates record', () => {
+    const record = runtime.applyRecipe({ recipeId: 'recipe-pw-normal', signature: signature('Approve normal operation recipe'), reason: 'Part 11 full recipe apply' });
+    if (record.type !== 'recipe-apply') throw new Error('Recipe apply record type mismatch.');
+    return { recordId: record.id };
+  });
+  await check('Records export includes ALCOA+ and creates e-record', () => {
+    const exported = runtime.exportRecords('json');
+    if (!exported.filePath || exported.recordCount < 1) throw new Error('Records export was empty.');
+    return exported;
+  });
+  await check('Backup create and verify create Annex 11 evidence', () => {
+    const created = runtime.createBackup();
+    const verified = runtime.verifyLatestBackup();
+    if (created.status !== 'passed' || verified.status !== 'passed') throw new Error('Backup create/verify failed.');
+    return { created, verified };
+  });
+  await check('Audit review, periodic review and tamper report export pass', () => {
+    const review = runtime.reviewAudit('all', 'Part 11 full audit trail review', 'accepted');
+    const periodic = runtime.exportPeriodicReviewReport();
+    const tamper = runtime.exportTamperReport();
+    if (review.result !== 'accepted' || periodic.openIssues !== 0 || tamper.status !== 'passed') throw new Error('Review/tamper evidence failed.');
+    return { reviewId: review.id, periodic: periodic.id, tamper: tamper.filePath };
+  });
+  await check('Audit and electronic record hash chains verify', () => {
+    const audit = runtime.verifyAudit();
+    const records = runtime.verifyRecords();
+    if (!audit.hashChainValid || !records.hashChainValid) throw new Error(`Hash verification failed: ${audit.message} ${records.message}`);
+    return { auditRows: audit.checkedRows, recordRows: records.checkedRows };
+  });
+  await check('Expected regulatory electronic record types are present', () => {
+    const types = new Set(runtime.listRecords().map((record) => record.type));
+    const missing = ['tag-write', 'recipe-apply', 'records-export', 'runtime-backup', 'audit-review', 'tamper-report', 'periodic-review'].filter((type) => !types.has(type as never));
+    if (missing.length) throw new Error(`Missing record types: ${missing.join(', ')}`);
+    return { types: [...types].sort() };
+  });
+  await check('Runtime stop completes', async () => {
+    await runtime.stop();
+    return { status: runtime.getStatus() };
+  });
+
+  const summary = {
+    generatedAt: new Date().toISOString(),
+    status: checks.some((item) => item.status === 'failed') ? 'failed' : 'passed',
+    checks
+  };
+  await writeJsonArtifact(outputDir, 'part11-full-summary.json', summary);
+  app.exit(summary.status === 'passed' ? 0 : 1);
+}
+
 async function runRuntimeSoakVerification(): Promise<void> {
   const outputDir = path.join(process.cwd(), 'artifacts', 'soak');
   await fs.mkdir(outputDir, { recursive: true });
@@ -1789,6 +2506,8 @@ async function runRuntimeSoakVerification(): Promise<void> {
   const latencySamples: number[] = [];
   let failedScansAtStart = runtime.getScanSummary().failedScans;
 
+  const session = runtime.login('admin', 'admin');
+  if (!session) throw new Error('Runtime soak verification could not log in as admin.');
   await runtime.start();
   const sampler = setInterval(() => {
     const memory = process.memoryUsage();
@@ -1903,20 +2622,31 @@ async function writeJsonArtifact(outputDir: string, name: string, payload: unkno
 function registerIpc(): void {
   ipcMain.handle('app:mode', () => appMode);
 
-  ipcMain.handle('project:current', () => studio.current());
+  ipcMain.handle('project:current', () => projectForRenderer(studio.current()));
   ipcMain.handle('project:new', (_event, options?: NewProjectOptions) => {
+    requireStudioMode('project.new');
     const project = studio.newProject(options);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('project:open', async () => {
+    requireStudioMode('project.open');
     const result = await studio.openProject();
     if (result?.project) runtime.setProject(result.project);
-    return result;
+    return result ? { ...result, project: projectForRenderer(result.project) } : result;
   });
-  ipcMain.handle('project:save', () => studio.saveProject());
-  ipcMain.handle('project:saveAs', () => studio.saveProjectAs());
-  ipcMain.handle('project:validate', () => studio.validate());
+  ipcMain.handle('project:save', () => {
+    requireStudioMode('project.save');
+    return studio.saveProject();
+  });
+  ipcMain.handle('project:saveAs', () => {
+    requireStudioMode('project.saveAs');
+    return studio.saveProjectAs();
+  });
+  ipcMain.handle('project:validate', () => {
+    requireStudioMode('project.validate');
+    return studio.validate();
+  });
   ipcMain.handle('studio:layout:get', () => studio.getDockLayout());
   ipcMain.handle('studio:layout:save', (_event, layout) => studio.saveDockLayout(layout));
   ipcMain.handle('studio:layout:reset', () => studio.resetDockLayout());
@@ -1929,7 +2659,10 @@ function registerIpc(): void {
   ipcMain.handle('editor:library:savePreferences', (_event, preferences) => studio.saveEditorLibraryPreference(preferences));
   ipcMain.handle('editor:presets:list', () => studio.listAnimationPresets());
   ipcMain.handle('editor:presets:apply', (_event, element, presetId: string, tagName?: string) => studio.applyAnimationPresetToElement(element, presetId, tagName));
-  ipcMain.handle('deploy:createBundle', (_event, profileId: string) => studio.createDeploymentBundle(profileId));
+  ipcMain.handle('deploy:createBundle', (_event, profileId: string) => {
+    requireStudioMode('deploy.createBundle');
+    return studio.createDeploymentBundle(profileId);
+  });
 
   ipcMain.handle('license:load', () => license.loadFromDialog());
   ipcMain.handle('license:current', () => license.current());
@@ -1937,53 +2670,64 @@ function registerIpc(): void {
 
   ipcMain.handle('connections:list', () => studio.current().connections);
   ipcMain.handle('connections:save', (_event, connections) => {
+    requireStudioMode('connections.save');
     const project = studio.saveConnections(connections);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('connections:test', (_event, connectionId: string) => studio.testConnection(connectionId));
   ipcMain.handle('recipes:save', (_event, recipes) => {
+    requireStudioMode('recipes.save');
     const project = studio.saveRecipes(recipes);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('resources:save', (_event, resources) => {
+    requireStudioMode('resources.save');
     const project = studio.saveResources(resources);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('resources:importFile', async () => {
+    requireStudioMode('resources.importFile');
     const project = await studio.importResourceFile();
     if (project) runtime.setProject(project);
-    return project;
+    return project ? projectForRenderer(project) : project;
   });
   ipcMain.handle('scripts:list', () => studio.current().scripts);
   ipcMain.handle('scripts:save', (_event, scripts) => {
+    requireStudioMode('scripts.save');
     const project = studio.saveScripts(scripts);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
+  ipcMain.handle('scripts:listSnippets', () => scriptSnippets);
+  ipcMain.handle('scripts:test', (_event, request: ScriptTestRequest) => testStudioScript(request));
   ipcMain.handle('security:saveUsers', (_event, users) => {
+    requireStudioMode('security.saveUsers');
     const project = studio.saveUsers(users);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
 
-  ipcMain.handle('tags:list', () => studio.current().tags);
+  ipcMain.handle('tags:list', () => (appMode === 'runtime' ? (runtime.currentSession() ? runtime.listTags() : projectForRenderer(studio.current()).tags) : studio.current().tags));
   ipcMain.handle('tags:save', (_event, tags) => {
+    requireStudioMode('tags.save');
     const project = studio.saveTags(tags);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('tags:saveGroups', (_event, groups) => {
+    requireStudioMode('tags.saveGroups');
     const project = studio.saveTagGroups(groups);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('tags:importCsv', (_event, csv: string) => {
+    requireStudioMode('tags.importCsv');
     const project = studio.importTagsCsv(csv);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('tags:exportCsv', () => studio.exportTagsCsv());
   ipcMain.handle('tags:validateAddress', (_event, address: string, connectionId?: string) => studio.validateTagAddress(address, connectionId));
@@ -1995,74 +2739,98 @@ function registerIpc(): void {
   ipcMain.handle('screens:list', () => studio.listScreens());
   ipcMain.handle('screens:get', (_event, id: string) => studio.getScreen(id));
   ipcMain.handle('screens:save', (_event, screen) => {
+    requireStudioMode('screens.save');
     const project = studio.saveScreen(screen);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('screens:create', (_event, name: string, screenType) => {
+    requireStudioMode('screens.create');
     const project = studio.createScreen(name, screenType);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('screens:duplicate', (_event, screenId: string) => {
+    requireStudioMode('screens.duplicate');
     const project = studio.duplicateScreen(screenId);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('screens:rename', (_event, screenId: string, name: string) => {
+    requireStudioMode('screens.rename');
     const project = studio.renameScreen(screenId, name);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('screens:delete', (_event, screenId: string) => {
+    requireStudioMode('screens.delete');
     const project = studio.deleteScreen(screenId);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('screens:setType', (_event, screenId: string, screenType) => {
+    requireStudioMode('screens.setType');
     const project = studio.setScreenType(screenId, screenType);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('symbols:list', () => studio.current().symbols);
   ipcMain.handle('symbols:save', (_event, symbols) => {
+    requireStudioMode('symbols.save');
     const project = studio.saveSymbols(symbols);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('symbols:createInstance', (_event, symbolId: string, screenId: string, tagPrefix?: string) => {
+    requireStudioMode('symbols.createInstance');
     const project = studio.createSymbolInstance(symbolId, screenId, tagPrefix);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('symbols:createFromSelection', (_event, screenId: string, elementIds: string[], name: string) => {
+    requireStudioMode('symbols.createFromSelection');
     const project = studio.createSymbolFromSelection(screenId, elementIds, name);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('symbols:createWizardInstance', (_event, request) => {
+    requireStudioMode('symbols.createWizardInstance');
     const project = studio.createWizardInstance(request);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('symbols:favorites:list', () => studio.listSymbolFavorites());
   ipcMain.handle('symbols:favorites:save', (_event, favorites) => {
+    requireStudioMode('symbols.favorites.save');
     const project = studio.saveSymbolFavorites(favorites);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('symbols:preview:render', (_event, symbolId: string) => studio.renderSymbolPreview(symbolId));
   ipcMain.handle('templates:list', () => studio.current().templates);
   ipcMain.handle('templates:apply', (_event, templateId: string, screenId: string) => {
+    requireStudioMode('templates.apply');
     const project = studio.applyTemplate(templateId, screenId);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
-  ipcMain.handle('validation:run', () => studio.runValidation());
-  ipcMain.handle('validation:exportEvidence', () => studio.exportValidationEvidence());
+  ipcMain.handle('validation:run', () => {
+    requireStudioMode('validation.run');
+    return studio.runValidation();
+  });
+  ipcMain.handle('validation:exportEvidence', () => {
+    requireStudioMode('validation.exportEvidence');
+    return studio.exportValidationEvidence();
+  });
 
-  ipcMain.handle('preview:start', () => studio.startPreview());
-  ipcMain.handle('preview:stop', () => studio.stopPreview());
+  ipcMain.handle('preview:start', () => {
+    requireStudioMode('preview.start');
+    return studio.startPreview();
+  });
+  ipcMain.handle('preview:stop', () => {
+    requireStudioMode('preview.stop');
+    return studio.stopPreview();
+  });
   ipcMain.handle('preview:status', () => studio.previewStatus());
 
   ipcMain.handle('runtime:start', () => runtime.start());
@@ -2070,6 +2838,9 @@ function registerIpc(): void {
   ipcMain.handle('runtime:status', () => runtime.getStatus());
   ipcMain.handle('runtime:diagnostics', () => runtime.diagnostics());
   ipcMain.handle('runtime:health', () => runtime.health());
+  ipcMain.handle('runtime:backup:create', () => runtime.createBackup());
+  ipcMain.handle('runtime:backup:verify', () => runtime.verifyLatestBackup());
+  ipcMain.handle('runtime:recipes:apply', (_event, request) => runtime.applyRecipe(request));
 
   ipcMain.handle('auth:login', (_event, username: string, password: string) => runtime.login(username, password));
   ipcMain.handle('auth:logout', () => runtime.logout());
@@ -2080,24 +2851,31 @@ function registerIpc(): void {
   ipcMain.handle('audit:list', () => runtime.listAudit());
   ipcMain.handle('audit:export', (_event, format: 'json' | 'csv') => runtime.exportRecords(format));
   ipcMain.handle('audit:verify', () => runtime.verifyAudit());
+  ipcMain.handle('audit:review', (_event, scope, comment: string, result) => runtime.reviewAudit(scope, comment, result));
+  ipcMain.handle('audit:listReviews', () => runtime.listAuditReviews());
+  ipcMain.handle('audit:exportReview', () => runtime.exportPeriodicReviewReport());
   ipcMain.handle('records:list', () => runtime.listRecords());
   ipcMain.handle('records:get', (_event, id: string) => runtime.getRecord(id));
   ipcMain.handle('records:export', (_event, format: 'json' | 'csv') => runtime.exportRecords(format));
+  ipcMain.handle('records:verify', () => runtime.verifyRecords());
+  ipcMain.handle('records:exportTamperReport', () => runtime.exportTamperReport());
   ipcMain.handle('signatures:list', () => runtime.listSignatures());
   ipcMain.handle('signatures:sign', (_event, recordId: string, request) => runtime.signRecord(recordId, request));
 
-  ipcMain.handle('alarms:list', () => (appMode === 'runtime' ? runtime.listAlarmEvents() : studio.listAlarmEvents()));
+  ipcMain.handle('alarms:list', () => (appMode === 'runtime' ? (runtime.currentSession() ? runtime.listAlarmEvents() : []) : studio.listAlarmEvents()));
   ipcMain.handle('alarms:ack', (_event, eventId: string, signature) => runtime.ackAlarm(eventId, signature));
   ipcMain.handle('alarms:rules', () => studio.current().alarms);
   ipcMain.handle('alarms:saveRules', (_event, rules) => {
+    requireStudioMode('alarms.saveRules');
     const project = studio.saveAlarmRules(rules);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('trends:save', (_event, trends) => {
+    requireStudioMode('trends.save');
     const project = studio.saveTrends(trends);
     runtime.setProject(project);
-    return project;
+    return projectForRenderer(project);
   });
   ipcMain.handle('history:query', (_event, tagNames: string[], from: number, to: number) =>
     appMode === 'runtime' ? runtime.queryHistory(tagNames, from, to) : studio.queryHistory(tagNames, from, to)

@@ -4,15 +4,18 @@ import { createHash, randomUUID } from 'node:crypto';
 import { BrowserWindow, dialog } from 'electron';
 import { defaultDataFormat, validateAddress } from '../shared/address';
 import { applyAnimationPreset, createWizardElements, defaultEditorPreference, suggestObjectsForTags, animationPresets } from '../shared/authoring';
+import { withDirectAddressTags } from '../shared/bindingRefs';
 import { studioCommands } from '../shared/commands';
 import { evaluateAlarm, normalizeWriteValue, screenSummary, simulateTagValue, validateProject } from '../shared/domain';
 import { applyTemplate, instantiateSymbol } from '../shared/symbols';
 import { buildValidationEvidence } from '../shared/validationEvidence';
-import { defaultEditorLibraryPreference, vectorPreviewForSymbolId, vectorSymbolDefinitions } from '../shared/vectorSymbols';
+import { withLibraryDefaults } from '../shared/symbolLibraryDefaults';
+import { defaultEditorLibraryPreference, vectorPreviewForSymbolId } from '../shared/vectorSymbols';
 import type { AlarmEvent, AnimationPreset, Command, ConnectionTestResult, DockLayout, DriverConnection, DriverStatus, DriverType, EditorLibraryPreference, EditorPreference, HardwareTestResult, HistoryPoint, HmiElement, HmiScreen, NewProjectOptions, ScreenType, ScriptDefinition, StudioProject, StudioResource, StudioTag, SymbolDefinition, SymbolFavorite, SymbolPreviewMetadata, SymbolWizardRequest, TagDataFormat, TagDropSuggestion, TagGroup, ValidationRun, WordOrder } from '../shared/types';
 import type { Driver } from './drivers/driver';
 import { createDriver } from './drivers/driverFactory';
 import { packProject, unpackProject } from './projectPackage';
+import { createPurifiedWaterProject } from './purifiedWaterProject';
 import { createSampleProject } from './sampleProject';
 
 type LsXgkConnectionProfile = {
@@ -403,7 +406,7 @@ export class StudioService {
           category: 'user',
           isVector: true,
           searchTerms: [symbol.name, symbol.category, element.kind],
-          notes: '?꾨줈?앺듃 ?щ낵 ?몃꽕?쇱? ?숈씪??踰≫꽣 ?뚮뜑?щ줈 ?앹꽦?⑸땲??'
+          notes: '프로젝트 심볼 인스턴스와 동일한 벡터 렌더러로 생성됩니다.'
         }
       : undefined;
   }
@@ -432,7 +435,7 @@ export class StudioService {
       id: uniqueId('symbol'),
       name: name.trim() || `Symbol ${this.project.symbols.length + 1}`,
       category: 'User Symbols',
-      description: `${screen.name} ?붾㈃?먯꽌 ??ν븳 ?ъ슜???щ낵?낅땲??`,
+      description: `${screen.name} 화면에서 저장한 사용자 심볼입니다.`,
       width: Math.round(right - left),
       height: Math.round(bottom - top),
       elements: selected.map((element) => ({
@@ -549,7 +552,12 @@ export class StudioService {
       issues: this.validate(),
       acceptanceTests: [],
       visualChecks: [],
-      hardwareTests: this.lastHardwareTests
+      hardwareTests: this.lastHardwareTests,
+      projectTemplate: detectProjectTemplate(this.project),
+      runtimeMode: 'studio',
+      hardwareStatus: summarizeHardwareStatus(this.lastHardwareTests),
+      part11Scope: ['runtime start/stop', 'tag write', 'alarm ack', 'recipe apply', 'records export', 'tamper report'],
+      annex11Scope: ['backup create/verify', 'audit trail review', 'periodic review report', 'restore evidence']
     };
     this.project = touch({ ...this.project, validationRuns: [run, ...this.project.validationRuns].slice(0, 20) });
     this.emitProject();
@@ -613,6 +621,7 @@ export class StudioService {
 
   async startPreview(): Promise<StudioProject> {
     if (this.previewTimer) return this.emitProject();
+    this.project = withDirectAddressTags(this.project);
     await this.connectPreviewDrivers();
     this.status = 'running';
     this.previewTimer = setInterval(() => void this.tick(), 750);
@@ -948,24 +957,6 @@ export class StudioService {
   }
 }
 
-function withLibraryDefaults(project: StudioProject): StudioProject {
-  const hasLibraryDefaults = project.vectorSymbols && project.symbolFavorites && project.editorLibraryPreference;
-  if (hasLibraryDefaults) return project;
-  const now = Date.now();
-  const favoriteSymbolIds = project.editorLibraryPreference?.favoriteSymbolIds ?? project.symbolFavorites?.map((favorite) => favorite.symbolId) ?? defaultEditorLibraryPreference.favoriteSymbolIds;
-  return {
-    ...project,
-    vectorSymbols: project.vectorSymbols ?? vectorSymbolDefinitions,
-    symbolFavorites: project.symbolFavorites ?? favoriteSymbolIds.map((symbolId) => ({ symbolId, updatedAt: now })),
-    editorLibraryPreference: {
-      ...defaultEditorLibraryPreference,
-      ...project.editorLibraryPreference,
-      favoriteSymbolIds,
-      updatedAt: project.editorLibraryPreference?.updatedAt ?? now
-    }
-  };
-}
-
 function dedupe(values: string[]): string[] {
   return [...new Set(values.filter(Boolean))];
 }
@@ -978,6 +969,17 @@ function createBlankProject(options?: NewProjectOptions): StudioProject {
   const now = Date.now();
   const sample = createSampleProject();
   const setup = normalizeNewProjectOptions(options);
+  if (setup.screenTemplate === 'purified-water-isa101') {
+    return withLibraryDefaults(createPurifiedWaterProject({
+      now,
+      name: setup.name,
+      width: setup.width,
+      height: setup.height,
+      backgroundColor: setup.backgroundColor ?? '#d8dde1',
+      xgtHost: setup.xgtHost,
+      xgtPort: setup.xgtPort
+    }));
+  }
   const connections = createNewProjectConnections(setup);
   const tags = createNewProjectTags(now, setup, connections[0]?.id);
   const mainScreenId = 'screen-main';
@@ -1053,6 +1055,16 @@ function clampNumber(value: number | undefined, min: number, max: number, fallba
 
 function createNewProjectConnections(options: NewProjectOptions): DriverConnection[] {
   switch (options.driverPreset) {
+    case 'purified-water-simulated':
+      return [{
+        id: 'conn-pw-sim',
+        name: 'Simulated PW Driver',
+        type: 'simulated',
+        enabled: true,
+        scanCycleMs: 750,
+        preset: 'generic-modbus',
+        settings: { mode: 'purified-water-isa101' }
+      }];
     case 'simulated':
       return [{
         id: 'conn-sim',
@@ -1072,6 +1084,16 @@ function createNewProjectConnections(options: NewProjectOptions): DriverConnecti
         scanCycleMs: 500,
         preset: 'ls-xgk-xgt-tcp',
         settings: { host: options.xgtHost ?? '192.168.0.210', port: options.xgtPort ?? 2004, timeoutMs: 1500 }
+      }];
+    case 'ls-xgk-xgt-readonly':
+      return [{
+        id: 'conn-ls-xgk-xgt',
+        name: 'LS XGK XGT Server Read Only',
+        type: 'xgt-tcp',
+        enabled: false,
+        scanCycleMs: 500,
+        preset: 'ls-xgk-xgt-tcp',
+        settings: { host: options.xgtHost ?? '192.168.0.210', port: options.xgtPort ?? 2004, timeoutMs: 1500, readOnly: true }
       }];
     case 'ls-xgk-modbus-tcp':
       return [{
@@ -1101,7 +1123,7 @@ function createNewProjectConnections(options: NewProjectOptions): DriverConnecti
 
 function createNewProjectTags(now: number, options: NewProjectOptions, connectionId: string | undefined): StudioTag[] {
   if (!connectionId) return [];
-  if (options.driverPreset === 'ls-xgk-xgt-tcp' && options.includeXgkSampleTags) {
+  if ((options.driverPreset === 'ls-xgk-xgt-tcp' || options.driverPreset === 'ls-xgk-xgt-readonly') && options.includeXgkSampleTags) {
     return [
       newProjectTag(now, 'tag-live-d200', 'PLC_D200_WORD', 'number', 'D200', 0, '', 0, 65535, connectionId, { dataFormat: 'uint16' }),
       newProjectTag(now, 'tag-live-d202-real', 'PLC_D202_REAL', 'number', 'D202', 0, '', -999999, 999999, connectionId, { dataFormat: 'real32', wordOrder: 'low-high' })
@@ -1180,6 +1202,20 @@ function createNewProjectElements(options: NewProjectOptions, tags: StudioTag[])
     { id: 'stop-1', kind: 'button', x: 768, y: 520, width: 150, height: 56, label: '정지', tagName: simulated ? stateTag : undefined, bindings: simulated && stateTag ? { writeTag: stateTag } : undefined, setValue: 0, color: '#8a3a34' }
   ];
 }
+
+function detectProjectTemplate(project: StudioProject): string {
+  if (project.screens.some((screen) => screen.id === 'screen-pw-overview') || project.tagGroups.some((group) => group.name === 'PW/QUALITY')) return 'purified-water-isa101';
+  return 'custom';
+}
+
+function summarizeHardwareStatus(results: ConnectionTestResult[]): ValidationRun['hardwareStatus'] {
+  if (!results.length) return 'skipped';
+  if (results.some((result) => result.hardwareStatus === 'failed')) return 'failed';
+  if (results.some((result) => result.hardwareStatus === 'passed')) return 'passed';
+  if (results.some((result) => result.hardwareStatus === 'skipped')) return 'skipped';
+  return 'not-applicable';
+}
+
 function uniqueId(prefix: string): string {
   return `${prefix}-${Date.now()}-${randomUUID().slice(0, 8)}`;
 }

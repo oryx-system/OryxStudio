@@ -63,7 +63,9 @@ const api: OryxApi = {
   },
   scripts: {
     list: () => ipcRenderer.invoke('scripts:list'),
-    save: (scripts) => ipcRenderer.invoke('scripts:save', scripts)
+    save: (scripts) => ipcRenderer.invoke('scripts:save', scripts),
+    listSnippets: () => ipcRenderer.invoke('scripts:listSnippets'),
+    test: (request) => ipcRenderer.invoke('scripts:test', request)
   },
   security: {
     saveUsers: (users) => ipcRenderer.invoke('security:saveUsers', users)
@@ -125,7 +127,14 @@ const api: OryxApi = {
     stop: () => ipcRenderer.invoke('runtime:stop'),
     status: () => ipcRenderer.invoke('runtime:status'),
     diagnostics: () => ipcRenderer.invoke('runtime:diagnostics'),
-    health: () => ipcRenderer.invoke('runtime:health')
+    health: () => ipcRenderer.invoke('runtime:health'),
+    backup: {
+      create: () => ipcRenderer.invoke('runtime:backup:create'),
+      verify: () => ipcRenderer.invoke('runtime:backup:verify')
+    },
+    recipes: {
+      apply: (request) => ipcRenderer.invoke('runtime:recipes:apply', request)
+    }
   },
   auth: {
     login: (username, password) => ipcRenderer.invoke('auth:login', username, password),
@@ -138,12 +147,17 @@ const api: OryxApi = {
   audit: {
     list: () => ipcRenderer.invoke('audit:list'),
     export: (format) => ipcRenderer.invoke('audit:export', format),
-    verify: () => ipcRenderer.invoke('audit:verify')
+    verify: () => ipcRenderer.invoke('audit:verify'),
+    review: (scope, comment, result) => ipcRenderer.invoke('audit:review', scope, comment, result),
+    listReviews: () => ipcRenderer.invoke('audit:listReviews'),
+    exportReview: () => ipcRenderer.invoke('audit:exportReview')
   },
   records: {
     list: () => ipcRenderer.invoke('records:list'),
     get: (id) => ipcRenderer.invoke('records:get', id),
-    export: (format) => ipcRenderer.invoke('records:export', format)
+    export: (format) => ipcRenderer.invoke('records:export', format),
+    verify: () => ipcRenderer.invoke('records:verify'),
+    exportTamperReport: () => ipcRenderer.invoke('records:exportTamperReport')
   },
   signatures: {
     list: () => ipcRenderer.invoke('signatures:list'),

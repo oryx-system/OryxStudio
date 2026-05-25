@@ -15,7 +15,21 @@ export type AddressArea = 'coil' | 'discrete-input' | 'input-register' | 'holdin
 export type Role = 'admin' | 'engineer' | 'operator' | 'viewer';
 export type Permission = 'project.edit' | 'runtime.operate' | 'tag.write' | 'alarm.ack' | 'security.manage' | 'deploy.create' | 'signature.execute' | 'records.export';
 export type SignatureMeaning = 'authorship' | 'approval' | 'review' | 'responsibility' | 'acknowledgement';
-export type ElectronicRecordType = 'tag-write' | 'alarm-event' | 'alarm-ack' | 'runtime-event' | 'history-sample' | 'deployment-approval' | 'audit-event';
+export type ElectronicRecordType =
+  | 'tag-write'
+  | 'alarm-event'
+  | 'alarm-ack'
+  | 'runtime-event'
+  | 'history-sample'
+  | 'deployment-approval'
+  | 'audit-event'
+  | 'recipe-apply'
+  | 'critical-setting-change'
+  | 'records-export'
+  | 'runtime-backup'
+  | 'audit-review'
+  | 'tamper-report'
+  | 'periodic-review';
 export type AlarmCondition = '>' | '<' | '=' | '!=';
 export type AlarmSeverity = 'info' | 'warning' | 'critical';
 export type ElementKind =
@@ -95,8 +109,31 @@ export type ScriptScope = 'object' | 'screen' | 'global';
 export type ScriptTrigger = 'object-click' | 'screen-open' | 'tag-change' | 'preview-tick' | 'manual';
 
 export type TagBindingTarget = 'value' | 'write' | 'state' | 'color' | 'image';
+export type BindingRole = 'value' | 'write' | 'state' | 'text' | 'color' | 'image' | 'alarm' | 'quality';
+export type BindingRefKind = 'tag' | 'directAddress';
 export type SymbolCategory = 'basic' | 'process' | 'rotating' | 'vessel' | 'utility' | 'logistics' | 'electrical' | 'instrument' | 'data' | 'screen' | 'user';
 export type SymbolBindingRole = 'valueTag' | 'stateTag' | 'writeTag' | 'alarmTag' | 'colorTag' | 'imageTag';
+export type SymbolSemanticRole = 'equipment' | 'state' | 'command' | 'measurement' | 'alarm' | 'quality' | 'navigation';
+
+export interface DirectAddressBinding {
+  kind: 'directAddress';
+  connectionId: string;
+  address: string;
+  dataType: TagType;
+  dataFormat?: TagDataFormat;
+  wordOrder?: WordOrder;
+  scale?: number;
+  offset?: number;
+  writable?: boolean;
+  label?: string;
+}
+
+export interface TagNameBinding {
+  kind: 'tag';
+  tagName: string;
+}
+
+export type BindingRef = string | TagNameBinding | DirectAddressBinding;
 
 export interface SymbolPreviewMetadata {
   thumbnailKind: ElementKind;
@@ -116,6 +153,29 @@ export interface VectorSymbolDefinition {
   defaultHeight: number;
   bindingRoles: SymbolBindingRole[];
   preview: SymbolPreviewMetadata;
+}
+
+export interface HighPerformanceSymbolDefinition extends VectorSymbolDefinition {
+  styleGuide: 'isa-101';
+  semanticRole: SymbolSemanticRole;
+  normalColor: string;
+  abnormalColor: string;
+  qualityBadColor: string;
+}
+
+export interface HmiStyleGuide {
+  id: string;
+  name: string;
+  description: string;
+  background: string;
+  foreground: string;
+  equipment: string;
+  line: string;
+  alarmHigh: string;
+  alarmMedium: string;
+  alarmLow: string;
+  qualityBad: string;
+  qualityStale: string;
 }
 
 export interface SymbolFavorite {
@@ -140,8 +200,8 @@ export interface ProjectManifest {
   updatedAt: number;
 }
 
-export type NewProjectScreenTemplate = 'blank' | 'pump-tank' | 'overview-nav';
-export type NewProjectDriverPreset = 'none' | 'simulated' | 'ls-xgk-xgt-tcp' | 'ls-xgk-modbus-tcp' | 'modbus-rtu';
+export type NewProjectScreenTemplate = 'blank' | 'pump-tank' | 'overview-nav' | 'purified-water-isa101';
+export type NewProjectDriverPreset = 'none' | 'simulated' | 'purified-water-simulated' | 'ls-xgk-xgt-tcp' | 'ls-xgk-xgt-readonly' | 'ls-xgk-modbus-tcp' | 'modbus-rtu';
 
 export interface NewProjectOptions {
   name: string;
@@ -188,6 +248,40 @@ export interface AddressValidationResult {
   severity: 'ok' | 'warning' | 'error';
   message: string;
   hints: string[];
+}
+
+export interface AddressBookEntry {
+  id: string;
+  connectionId: string;
+  area: AddressArea;
+  address: string;
+  dataFormat: TagDataFormat;
+  wordOrder?: WordOrder;
+  label: string;
+  description?: string;
+}
+
+export interface RecentAddress {
+  connectionId: string;
+  address: string;
+  dataFormat: TagDataFormat;
+  wordOrder?: WordOrder;
+  usedAt: number;
+}
+
+export interface BindingValidationResult {
+  ok: boolean;
+  ref?: BindingRef;
+  address?: AddressValidationResult;
+  message: string;
+}
+
+export interface BindingPickerState {
+  mode: BindingRefKind;
+  role: BindingRole;
+  tagName?: string;
+  directAddress?: DirectAddressBinding;
+  recentAddresses: RecentAddress[];
 }
 
 export interface DevicePreset {
@@ -312,6 +406,9 @@ export interface HmiElement {
   width: number;
   height: number;
   label: string;
+  caption?: string;
+  showCaption?: boolean;
+  showBindingBadge?: boolean;
   tagName?: string;
   color?: string;
   resourceId?: string;
@@ -321,6 +418,8 @@ export interface HmiElement {
   locked?: boolean;
   hidden?: boolean;
   rotation?: number;
+  flipX?: boolean;
+  flipY?: boolean;
   groupId?: string;
   layerId?: string;
   bindings?: ElementBindings;
@@ -355,13 +454,15 @@ export interface AnimationPreset extends AuthoringPreset {
 
 export interface SymbolWizardRequest {
   screenId: string;
-  symbolKind: 'pump' | 'tank' | 'valve' | 'alarm' | 'trend' | 'overview' | 'utility' | 'packaging' | 'rotating' | 'vessel';
+  symbolKind: 'pump' | 'tank' | 'valve' | 'alarm' | 'trend' | 'overview' | 'utility' | 'packaging' | 'rotating' | 'vessel' | 'isaOverview' | 'faceplate';
   tagPrefix: string;
   label: string;
   x: number;
   y: number;
   color?: string;
   requireSignature?: boolean;
+  directBindings?: Partial<Record<BindingRole, DirectAddressBinding>>;
+  styleGuideId?: string;
 }
 
 export interface ObjectSnapGuide {
@@ -369,6 +470,51 @@ export interface ObjectSnapGuide {
   position: number;
   source: 'grid' | 'object-edge' | 'object-center' | 'spacing';
   targetIds: string[];
+}
+
+export interface GuideLine extends ObjectSnapGuide {
+  label?: string;
+}
+
+export interface SnapCandidate {
+  axis: 'x' | 'y';
+  source: 'edge' | 'center' | 'spacing' | 'grid';
+  position: number;
+  distance: number;
+  targetId?: string;
+}
+
+export interface MarqueeSelection {
+  active: boolean;
+  origin: { x: number; y: number };
+  rect: { x: number; y: number; width: number; height: number };
+}
+
+export interface TransformBoxState {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  selectedIds: string[];
+}
+
+export interface AuthoringSelectionState {
+  selectedIds: string[];
+  primaryId?: string;
+  marquee?: MarqueeSelection;
+  transformBox?: TransformBoxState;
+}
+
+export interface StyleClipboard {
+  color?: string;
+  rotation?: number;
+  flipX?: boolean;
+  flipY?: boolean;
+  width?: number;
+  height?: number;
+  bindings?: ElementBindings;
+  rules?: ElementRule[];
 }
 
 export interface BulkPropertyPatch {
@@ -399,6 +545,14 @@ export interface ElementBindings {
   colorTag?: string;
   imageTag?: string;
   alarmTag?: string;
+  valueRef?: BindingRef;
+  writeRef?: BindingRef;
+  stateRef?: BindingRef;
+  textRef?: BindingRef;
+  colorRef?: BindingRef;
+  imageRef?: BindingRef;
+  alarmRef?: BindingRef;
+  qualityRef?: BindingRef;
 }
 
 export interface ElementRule {
@@ -416,6 +570,7 @@ export interface ElementCondition {
   id: string;
   type: ConditionType;
   tagName?: string;
+  tagRef?: BindingRef;
   bitMode?: BitConditionMode;
   operator?: WordOperator | StringOperator;
   value?: number | string;
@@ -429,6 +584,7 @@ export interface ElementEffect {
   type: EffectType;
   enabled: boolean;
   tagName?: string;
+  tagRef?: BindingRef;
   value?: number | string | boolean;
   secondValue?: number;
   color?: string;
@@ -445,6 +601,7 @@ export interface ElementAction {
   type: ActionType;
   enabled: boolean;
   tagName?: string;
+  tagRef?: BindingRef;
   value?: number | string | boolean;
   targetScreenId?: string;
   script?: string;
@@ -501,6 +658,26 @@ export interface ScriptDefinition {
   updatedAt: number;
 }
 
+export interface ScriptSnippet {
+  id: string;
+  name: string;
+  description: string;
+  scope: ScriptScope;
+  trigger: ScriptTrigger;
+  code: string;
+}
+
+export interface ScriptTestRequest {
+  script: ScriptDefinition;
+  event?: HmiEventType | 'manual';
+  screenId?: string;
+  elementId?: string;
+}
+
+export interface ScriptTestResult extends ScriptExecutionResult {
+  validationIssues: string[];
+}
+
 export interface ScriptTagWrite {
   tagName: string;
   value: number | string;
@@ -510,7 +687,7 @@ export interface ScriptTagWrite {
 
 export interface ScriptObjectPatch {
   elementId: string;
-  patch: Partial<Pick<HmiElement, 'label' | 'color' | 'hidden' | 'x' | 'y' | 'width' | 'height' | 'rotation'>>;
+  patch: Partial<Pick<HmiElement, 'label' | 'color' | 'hidden' | 'x' | 'y' | 'width' | 'height' | 'rotation' | 'flipX' | 'flipY'>>;
 }
 
 export interface ScriptExecutionResult {
@@ -663,6 +840,64 @@ export interface AuditVerificationResult {
   message: string;
 }
 
+export interface TamperReport {
+  generatedAt: number;
+  audit: AuditVerificationResult;
+  records: AuditVerificationResult;
+  status: 'passed' | 'failed';
+  filePath?: string;
+}
+
+export interface BackupRestoreResult {
+  status: 'passed' | 'failed';
+  filePath?: string;
+  generatedAt: number;
+  message: string;
+  sizeBytes?: number;
+}
+
+export interface AuditReview {
+  id: string;
+  reviewedAt: number;
+  reviewerUserId: string;
+  reviewerUsername: string;
+  scope: 'audit' | 'records' | 'signatures' | 'all';
+  from?: number;
+  to?: number;
+  result: 'accepted' | 'requires-action';
+  comment: string;
+  verification: AuditVerificationResult;
+}
+
+export interface PeriodicReviewReport {
+  id: string;
+  generatedAt: number;
+  generatedBy: string;
+  periodStart: number;
+  periodEnd: number;
+  auditVerification: AuditVerificationResult;
+  recordVerification: AuditVerificationResult;
+  openIssues: number;
+  filePath?: string;
+}
+
+export interface RecipeApplyRequest {
+  recipeId: string;
+  signature: SignRequest;
+  reason: string;
+}
+
+export interface CriticalSettingChangeRecord {
+  id: string;
+  settingKey: string;
+  previousValue: string;
+  newValue: string;
+  changedAt: number;
+  changedBy: string;
+  reason: string;
+  signatureId?: string;
+}
+
 export interface WritePolicy {
   requireLogin: boolean;
   requireConfirmation: boolean;
@@ -741,6 +976,20 @@ export interface TemplateDefinition {
   height: number;
   elements: HmiElement[];
   requiredTags: string[];
+}
+
+export interface FaceplateTemplate extends TemplateDefinition {
+  faceplateKind: 'pump' | 'tank' | 'valve' | 'motor' | 'generic';
+  bindingRoles: BindingRole[];
+}
+
+export interface TemplateApplyRequest {
+  templateId: string;
+  screenId: string;
+  tagPrefix?: string;
+  directBindings?: Partial<Record<BindingRole, DirectAddressBinding>>;
+  x?: number;
+  y?: number;
 }
 
 export interface DockPanelState {
@@ -848,6 +1097,11 @@ export interface ValidationRun {
   acceptanceTests: AcceptanceTestResult[];
   visualChecks: VisualCheckResult[];
   hardwareTests?: ConnectionTestResult[];
+  projectTemplate?: string;
+  runtimeMode?: RuntimeMode | 'offline';
+  hardwareStatus?: ConnectionHardwareStatus;
+  part11Scope?: string[];
+  annex11Scope?: string[];
   evidencePath?: string;
 }
 
@@ -1049,6 +1303,8 @@ export interface OryxApi {
   scripts: {
     list: () => Promise<ScriptDefinition[]>;
     save: (scripts: ScriptDefinition[]) => Promise<StudioProject>;
+    listSnippets: () => Promise<ScriptSnippet[]>;
+    test: (request: ScriptTestRequest) => Promise<ScriptTestResult>;
   };
   security: {
     saveUsers: (users: UserAccount[]) => Promise<StudioProject>;
@@ -1064,6 +1320,13 @@ export interface OryxApi {
     status: () => Promise<DriverStatus>;
     diagnostics: () => Promise<DriverDiagnostic[]>;
     health: () => Promise<DriverHealth[]>;
+    backup: {
+      create: () => Promise<BackupRestoreResult>;
+      verify: () => Promise<BackupRestoreResult>;
+    };
+    recipes: {
+      apply: (request: RecipeApplyRequest) => Promise<ElectronicRecord>;
+    };
   };
   auth: {
     login: (username: string, password: string) => Promise<RuntimeSession | undefined>;
@@ -1077,11 +1340,16 @@ export interface OryxApi {
     list: () => Promise<AuditEvent[]>;
     export: (format: 'json' | 'csv') => Promise<RecordExport>;
     verify: () => Promise<AuditVerificationResult>;
+    review: (scope: AuditReview['scope'], comment: string, result: AuditReview['result']) => Promise<AuditReview>;
+    listReviews: () => Promise<AuditReview[]>;
+    exportReview: () => Promise<PeriodicReviewReport>;
   };
   records: {
     list: () => Promise<ElectronicRecord[]>;
     get: (id: string) => Promise<ElectronicRecord | undefined>;
     export: (format: 'json' | 'csv') => Promise<RecordExport>;
+    verify: () => Promise<AuditVerificationResult>;
+    exportTamperReport: () => Promise<TamperReport>;
   };
   signatures: {
     list: () => Promise<ElectronicSignature[]>;

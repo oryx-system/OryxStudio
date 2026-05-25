@@ -8,6 +8,7 @@ import {
   suggestObjectsForTags
 } from './authoring';
 import type { HmiElement, StudioTag, SymbolWizardRequest } from './types';
+import { directBindingFromInput, directAddressTagName } from './bindingRefs';
 
 const baseTag: StudioTag = {
   id: 'tag',
@@ -90,7 +91,45 @@ describe('authoring productivity helpers', () => {
 
     expect(elements).toHaveLength(4);
     expect(elements[0].bindings).toMatchObject({ stateTag: 'PUMP101.RUN', writeTag: 'PUMP101.CMD' });
+    expect(elements[0].showCaption).toBe(false);
     expect(elements.some((element) => element.kind === 'button')).toBe(true);
+    expect(elements.find((element) => element.kind === 'button')?.showCaption).toBe(true);
+  });
+
+  it('creates wizard elements with direct address bindings', () => {
+    const d200 = directBindingFromInput({ connectionId: 'conn-ls-xgk-xgt', address: 'D200', dataFormat: 'uint16' });
+    const request: SymbolWizardRequest = {
+      screenId: 'screen',
+      symbolKind: 'tank',
+      tagPrefix: 'TANK101',
+      label: '탱크',
+      x: 100,
+      y: 120,
+      directBindings: { value: d200 }
+    };
+
+    const [element] = createWizardElements(request);
+
+    expect(element.bindings?.valueRef).toMatchObject({ kind: 'directAddress', address: 'D200' });
+    expect(element.tagName).toBe(directAddressTagName(d200));
+  });
+
+  it('creates ISA-101 overview wizard packages', () => {
+    const request: SymbolWizardRequest = {
+      screenId: 'screen',
+      symbolKind: 'isaOverview',
+      tagPrefix: 'AREA101',
+      label: '개요',
+      x: 20,
+      y: 30,
+      styleGuideId: 'isa-101-high-performance'
+    };
+
+    const elements = createWizardElements(request);
+
+    expect(elements.length).toBeGreaterThanOrEqual(8);
+    expect(elements.some((element) => element.kind === 'alarmView')).toBe(true);
+    expect(elements.some((element) => element.label.includes('ISA-101'))).toBe(true);
   });
 
   it('nudges and resizes elements while respecting minimum size', () => {

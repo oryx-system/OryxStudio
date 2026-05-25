@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { executeOryxScript, validateScriptCode } from './oryxScript';
 import type { HmiElement, HmiScreen, ScriptDefinition, StudioTag } from './types';
+import { directAddressTagName, directBindingFromInput } from './bindingRefs';
 
 const tags: StudioTag[] = [
   tag('RUN', 'boolean', 1, true),
@@ -39,6 +40,39 @@ describe('Oryx Script sandbox', () => {
     });
 
     expect(result.navigation?.targetScreenId).toBe('screen-detail');
+  });
+
+  it('supports object and screen flip helpers', async () => {
+    const result = await executeOryxScript({
+      script: script(`object.flip('horizontal');\nscreen.flip('pump-1', 'vertical');`),
+      event: 'manual',
+      element,
+      screen,
+      screens: [screen],
+      tags
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.patches).toEqual([
+      { elementId: 'pump-1', patch: { flipX: true } },
+      { elementId: 'pump-1', patch: { flipY: true } }
+    ]);
+  });
+
+  it('supports direct PLC address read/write helpers', async () => {
+    const binding = directBindingFromInput({ connectionId: 'conn-ls-xgk-xgt', address: 'D200', dataFormat: 'uint16', writable: true });
+    const directTag = directAddressTagName(binding);
+    const result = await executeOryxScript({
+      script: script(`const binding = { kind: 'directAddress', connectionId: 'conn-ls-xgk-xgt', address: 'D200', dataType: 'number', dataFormat: 'uint16' };\nconst value = plc.read(binding);\nawait plc.write(binding, value + 1, { reason: 'direct address script write' });`),
+      event: 'click',
+      element,
+      screen,
+      screens: [screen],
+      tags: [...tags, { ...tag(directTag, 'number', 7, true), address: 'D200', connectionId: 'conn-ls-xgk-xgt' }]
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.writes).toEqual([{ tagName: directTag, value: 8, requireSignature: undefined, reason: 'direct address script write' }]);
   });
 
   it('blocks unsafe globals and loops in v1 scripts', () => {

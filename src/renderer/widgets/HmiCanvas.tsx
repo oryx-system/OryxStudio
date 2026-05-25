@@ -17,6 +17,8 @@ import {
 } from '../../shared/editorGeometry';
 import { getElementActionIntents, resolveElementState } from '../../shared/objectRules';
 import { executeOryxScript } from '../../shared/oryxScript';
+import { bindingRefLabel, tagNameForRole } from '../../shared/bindingRefs';
+import { shouldShowAuthoringOverlay, shouldShowElementBindingBadge } from '../../shared/hmiDisplay';
 import { renderElement } from './hmi/renderElement';
 import { tagValue, useStudioStore } from '../store';
 import { themeDefinitions, type ThemeName } from '../theme';
@@ -42,6 +44,7 @@ interface Props {
   onWriteTag?: (name: string, value: number | string) => Promise<void>;
   onNavigateScreen?: (screenId: string) => void;
   snapGrid?: number;
+  showAuthoringBadges?: boolean;
 }
 
 export function HmiCanvas({
@@ -64,7 +67,8 @@ export function HmiCanvas({
   onDropTag,
   onWriteTag,
   onNavigateScreen,
-  snapGrid = DEFAULT_SNAP_GRID
+  snapGrid = DEFAULT_SNAP_GRID,
+  showAuthoringBadges = false
 }: Props) {
   const holderRef = React.useRef<HTMLDivElement>(null);
   const stageRef = React.useRef<Konva.Stage>(null);
@@ -72,6 +76,7 @@ export function HmiCanvas({
   const [dragOver, setDragOver] = React.useState(false);
   const [selectionBox, setSelectionBox] = React.useState<EditorRect | undefined>();
   const [snapGuides, setSnapGuides] = React.useState<ObjectSnapGuide[]>([]);
+  const [altAuthoringBadges, setAltAuthoringBadges] = React.useState(false);
   const studioTheme = useStudioStore((state) => state.theme);
   const canvasTheme: ThemeName = mode === 'editor' ? studioTheme : 'industrial-dark';
   const scale = zoom;
@@ -88,6 +93,24 @@ export function HmiCanvas({
     const timer = window.setInterval(() => setClock(Date.now()), 120);
     return () => window.clearInterval(timer);
   }, []);
+
+  React.useEffect(() => {
+    if (mode !== 'editor') return undefined;
+    function updateAltState(event: KeyboardEvent) {
+      setAltAuthoringBadges(event.altKey);
+    }
+    function clearAltState() {
+      setAltAuthoringBadges(false);
+    }
+    window.addEventListener('keydown', updateAltState);
+    window.addEventListener('keyup', updateAltState);
+    window.addEventListener('blur', clearAltState);
+    return () => {
+      window.removeEventListener('keydown', updateAltState);
+      window.removeEventListener('keyup', updateAltState);
+      window.removeEventListener('blur', clearAltState);
+    };
+  }, [mode]);
 
   function updateElement(id: string, update: Partial<HmiElement>, options?: { transient?: boolean }) {
     onChange?.({ ...screen, elements: screen.elements.map((element) => (element.id === id ? { ...element, ...update } : element)) }, options);
@@ -275,6 +298,7 @@ export function HmiCanvas({
               onWriteTag={onWriteTag}
               onNavigateScreen={onNavigateScreen}
               onRunScript={runObjectScript}
+              showAuthoringBadges={shouldShowAuthoringOverlay(mode, showAuthoringBadges, altAuthoringBadges)}
             />
           ))}
           {selectionBox && <Rect {...selectionBox} fill="#64e2cf" opacity={0.12} stroke="#64e2cf" strokeWidth={1.5} dash={[7, 5]} />}
@@ -365,7 +389,8 @@ function ElementNode({
   onPatch,
   onWriteTag,
   onNavigateScreen,
-  onRunScript
+  onRunScript,
+  showAuthoringBadges
 }: {
   element: HmiElement;
   tags: StudioTag[];
@@ -388,6 +413,7 @@ function ElementNode({
   onWriteTag?: (name: string, value: number | string) => Promise<void>;
   onNavigateScreen?: (screenId: string) => void;
   onRunScript?: (element: HmiElement, scriptRef: string | undefined, event: 'click') => Promise<void>;
+  showAuthoringBadges: boolean;
 }) {
   const resizeStart = React.useRef<EditorRect | undefined>(undefined);
   const rotateStart = React.useRef<EditorRect | undefined>(undefined);
@@ -405,7 +431,8 @@ function ElementNode({
       }
     : resolvedState;
   const renderTarget = { ...element, x: state.x, y: state.y, width: state.width, height: state.height, color: state.fillColor ?? element.color };
-  const tag = tagValue(tags, element.bindings?.valueTag ?? element.tagName);
+  const valueTagName = tagNameForRole(element, 'value');
+  const tag = tagValue(tags, valueTagName);
   const active = Boolean(tag?.value);
   const numeric = typeof tag?.value === 'number' ? tag.value : Number(tag?.value ?? 0);
   const elementRect = { x: state.x, y: state.y, width: state.width, height: state.height };
@@ -529,7 +556,16 @@ function ElementNode({
         event.cancelBubble = true;
       }}
     >
-      {renderElement(renderTarget, active, numeric, tag, state, resources)}
+      <Group
+        x={state.width / 2}
+        y={state.height / 2}
+        offsetX={state.width / 2}
+        offsetY={state.height / 2}
+        scaleX={element.flipX ? -1 : 1}
+        scaleY={element.flipY ? -1 : 1}
+      >
+        {renderElement(renderTarget, active, numeric, tag, state, resources)}
+      </Group>
       {selected && !primarySelected && <SelectionOutline element={renderTarget} locked={Boolean(element.locked)} />}
       {primarySelected && (
         <SelectionOverlay
@@ -543,7 +579,14 @@ function ElementNode({
           onRotateEnd={(event) => rotate(event, false)}
         />
       )}
-      {element.tagName && editor && <BindingBadge element={renderTarget} tagName={element.tagName} />}
+      {showAuthoringBadges && (
+        <AuthoringBadges
+          element={renderTarget}
+          bindingLabel={(valueTagName || element.tagName) && shouldShowElementBindingBadge(element)
+            ? bindingRefLabel(element.bindings?.valueRef ?? valueTagName ?? element.tagName)
+            : undefined}
+        />
+      )}
     </Group>
   );
 }
@@ -648,11 +691,19 @@ function SelectionOverlay({
   );
 }
 
-function BindingBadge({ element, tagName }: { element: HmiElement; tagName: string }) {
+function AuthoringBadges({ element, bindingLabel }: { element: HmiElement; bindingLabel?: string }) {
+  const nameWidth = Math.min(180, element.label.length * 7 + 18);
+  const bindingWidth = bindingLabel ? Math.min(190, bindingLabel.length * 7 + 18) : 0;
   return (
     <>
-      <Rect x={0} y={element.height + 6} width={Math.min(150, tagName.length * 7 + 18)} height={20} fill="#10261f" stroke="#25584f" cornerRadius={5} />
-      <Text text={tagName} x={8} y={element.height + 10} fill="#65e2cf" fontSize={10} width={132} ellipsis />
+      <Rect x={0} y={element.height + 6} width={nameWidth} height={20} fill="#172333" stroke="#52657a" cornerRadius={5} opacity={0.96} />
+      <Text text={element.label} x={8} y={element.height + 10} fill="#dce8f2" fontSize={10} width={nameWidth - 16} ellipsis />
+      {bindingLabel && (
+        <>
+          <Rect x={0} y={element.height + 30} width={bindingWidth} height={20} fill="#10261f" stroke="#25584f" cornerRadius={5} opacity={0.96} />
+          <Text text={bindingLabel} x={8} y={element.height + 34} fill="#65e2cf" fontSize={10} width={bindingWidth - 16} ellipsis />
+        </>
+      )}
     </>
   );
 }

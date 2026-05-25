@@ -21,8 +21,16 @@
     "verify:runtime": "npm run build && node scripts/verify-runtime.cjs",
     "verify:hardware": "node scripts/verify-hardware.cjs",
     "verify:soak": "npm run build && node scripts/verify-soak.cjs",
+    "verify:i18n": "vitest run src/shared/mojibake.test.ts src/shared/commands.test.ts src/renderer/studioCommandBus.test.ts",
+    "verify:authoring": "vitest run src/shared/editorGeometry.test.ts src/shared/authoring.test.ts src/shared/commands.test.ts",
+    "verify:bindings": "vitest run src/shared/address.test.ts src/shared/bindingRefs.test.ts src/shared/oryxScript.test.ts src/shared/scriptSnippets.test.ts",
+    "verify:regulatory": "vitest run src/shared/part11.test.ts src/main/password.test.ts",
+    "verify:purified-water": "npm run build && node scripts/verify-purified-water.cjs",
+    "verify:runtime-pw": "npm run build && node scripts/verify-runtime-pw.cjs",
+    "verify:part11-full": "npm run build && node scripts/verify-part11-full.cjs",
+    "verify:installer": "node scripts/verify-installer.cjs",
     "verify:visual": "npm run build && node scripts/verify-visual.cjs",
-    "verify:release": "npm run verify && npm run verify:studio && npm run verify:workflow && npm run verify:features && npm run verify:buttons && npm run verify:runtime && npm run verify:hardware && npm run verify:visual"
+    "verify:release": "npm run verify && npm run verify:i18n && npm run verify:authoring && npm run verify:bindings && npm run verify:regulatory && npm run verify:purified-water && npm run verify:runtime-pw && npm run verify:part11-full && npm run verify:studio && npm run verify:workflow && npm run verify:features && npm run verify:buttons && npm run verify:runtime && npm run verify:hardware && npm run verify:visual && npm run verify:installer"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^5.0.0",

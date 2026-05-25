@@ -10,7 +10,9 @@ export function OutputPanel() {
   const { project, validationIssues, alarmEvents, previewRunning, selectedElementId, openTab, setSelectedElement, feedbackEvents } = useStudioStore();
   const tags = project?.tags ?? [];
   const screens = project?.screens ?? [];
-  const selectedElement = screens.flatMap((screen) => screen.elements.map((element) => ({ screen, element }))).find((item) => item.element.id === selectedElementId);
+  const selectedElement = screens
+    .flatMap((screen) => screen.elements.map((element) => ({ screen, element })))
+    .find((item) => item.element.id === selectedElementId);
   const feedbackRows = feedbackEvents.slice(0, 16).map((event) => ({
     time: formatTime(event.timestamp),
     icon: event.severity === 'success' ? 'info' : event.severity,
@@ -21,7 +23,7 @@ export function OutputPanel() {
   const rows = [...feedbackRows, ...validationRows].length
     ? [...feedbackRows, ...validationRows]
     : [
-        { time: 'Ready', icon: 'info', source: 'Studio', message: previewRunning ? '미리보기가 실행 중입니다.' : '프로젝트가 로드되었습니다.' },
+        { time: 'Ready', icon: 'info', source: 'Studio', message: previewRunning ? 'Preview가 실행 중입니다.' : '프로젝트가 로드되었습니다.' },
         { time: 'Info', icon: 'info', source: 'Validation', message: '검증을 실행하면 결과가 여기에 표시됩니다.' }
       ];
 
@@ -117,9 +119,9 @@ function TagWatchPanel({ tags }: { tags: NonNullable<ReturnType<typeof useStudio
 
 function DiagnosticsPanel({ previewRunning, issues, alarms }: { previewRunning: boolean; issues: number; alarms: number }) {
   const rows = [
-    { label: 'Preview', value: previewRunning ? 'running' : 'stopped', severity: previewRunning ? 'info' : 'warning' },
-    { label: 'Validation', value: `${issues} issue(s)`, severity: issues ? 'warning' : 'info' },
-    { label: 'Alarms', value: `${alarms} event(s)`, severity: alarms ? 'warning' : 'info' }
+    { label: 'Preview', value: previewRunning ? '실행 중' : '중지', severity: previewRunning ? 'info' : 'warning' },
+    { label: '검증', value: `${issues}개 이슈`, severity: issues ? 'warning' : 'info' },
+    { label: '알람', value: `${alarms}개 이벤트`, severity: alarms ? 'warning' : 'info' }
   ];
   return (
     <section className="log-grid">
@@ -188,7 +190,7 @@ export function StatusBar() {
       <span className="status-pill warning"><AlertTriangle size={13} />{warnings}</span>
       <span className="status-pill error"><Circle size={12} />{errors}</span>
       <span className="status-pill info"><Info size={13} />{infos}</span>
-      <span className={previewRunning ? 'status-ok running' : 'status-ok'}><CheckCircle2 size={14} />{previewRunning ? '미리보기 실행 중' : '오류 없음'}</span>
+      <span className={previewRunning ? 'status-ok running' : 'status-ok'}><CheckCircle2 size={14} />{previewRunning ? 'Preview 실행 중' : '오류 없음'}</span>
     </div>
   );
 }

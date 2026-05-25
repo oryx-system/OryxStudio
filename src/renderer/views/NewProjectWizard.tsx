@@ -13,14 +13,17 @@ const resolutionPresets = [
 type ResolutionPresetId = (typeof resolutionPresets)[number]['id'];
 
 const templates: Array<{ id: NewProjectScreenTemplate; label: string; description: string }> = [
-  { id: 'blank', label: '빈 화면', description: '아무 오브젝트 없이 시작합니다.' },
+  { id: 'purified-water-isa101', label: '정제수 제조·분배 ISA-101', description: '제약회사 정제수 제조, 저장, 분배 Loop 샘플과 Part 11 기록 화면을 생성합니다.' },
+  { id: 'blank', label: '빈 화면', description: '오브젝트 없이 깨끗한 화면 하나로 시작합니다.' },
   { id: 'pump-tank', label: '펌프/탱크 기본 화면', description: '탱크, 펌프, 밸브, 수치 표시를 자동 배치합니다.' },
-  { id: 'overview-nav', label: '개요 + 하단 내비게이션', description: '현장용 기본 화면과 하단 메뉴를 만듭니다.' }
+  { id: 'overview-nav', label: '개요 + 하단 내비게이션', description: '기본 화면과 하단 메뉴를 함께 만듭니다.' }
 ];
 
 const drivers: Array<{ id: NewProjectDriverPreset; label: string; description: string }> = [
+  { id: 'purified-water-simulated', label: 'Simulated PW Driver', description: '정제수 샘플 태그를 내부 시뮬레이터로 스캔합니다.' },
   { id: 'none', label: '없음', description: '연결 없이 화면 작화부터 시작합니다.' },
-  { id: 'simulated', label: 'Simulated Driver', description: '내장 시뮬레이터 태그를 생성합니다.' },
+  { id: 'simulated', label: 'Simulated Driver', description: '범용 내부 시뮬레이터 태그를 생성합니다.' },
+  { id: 'ls-xgk-xgt-readonly', label: 'LS XGK/XGT Server 읽기 전용', description: '192.168.0.210:2004 XGT Server 프로필을 저장하되 기본 비활성 상태로 둡니다.' },
   { id: 'ls-xgk-xgt-tcp', label: 'LS XGK/XGT Server TCP', description: 'XGT Server TCP 기본값 192.168.0.210:2004를 사용합니다.' },
   { id: 'ls-xgk-modbus-tcp', label: 'LS XGK Modbus TCP', description: 'LS XGK Modbus TCP 프리셋으로 시작합니다.' },
   { id: 'modbus-rtu', label: 'Modbus RTU', description: '시리얼 RTU 연결 템플릿을 만듭니다.' }
@@ -32,18 +35,30 @@ export function NewProjectWizard() {
   const discardAndShowNewProjectWizard = useStudioStore((state) => state.discardAndShowNewProjectWizard);
   const saveAndShowNewProjectWizard = useStudioStore((state) => state.saveAndShowNewProjectWizard);
   const completeNewProject = useStudioStore((state) => state.completeNewProject);
-  const [name, setName] = React.useState('Untitled Oryx Project');
+  const [name, setName] = React.useState('정제수 제조·분배 프로젝트');
   const [author, setAuthor] = React.useState('');
   const [customer, setCustomer] = React.useState('');
   const [resolutionPreset, setResolutionPreset] = React.useState<ResolutionPresetId>('1920x1080');
   const [width, setWidth] = React.useState(1920);
   const [height, setHeight] = React.useState(1080);
-  const [backgroundColor, setBackgroundColor] = React.useState('#f7fafc');
-  const [screenTemplate, setScreenTemplate] = React.useState<NewProjectScreenTemplate>('blank');
-  const [driverPreset, setDriverPreset] = React.useState<NewProjectDriverPreset>('ls-xgk-xgt-tcp');
+  const [backgroundColor, setBackgroundColor] = React.useState('#d8dde1');
+  const [screenTemplate, setScreenTemplate] = React.useState<NewProjectScreenTemplate>('purified-water-isa101');
+  const [driverPreset, setDriverPreset] = React.useState<NewProjectDriverPreset>('purified-water-simulated');
   const [includeXgkSampleTags, setIncludeXgkSampleTags] = React.useState(true);
   const [xgtHost, setXgtHost] = React.useState('192.168.0.210');
   const [xgtPort, setXgtPort] = React.useState(2004);
+
+  React.useEffect(() => {
+    if (screenTemplate === 'purified-water-isa101') {
+      setName((current) => current.trim() && current !== 'Untitled Oryx Project' ? current : '정제수 제조·분배 프로젝트');
+      setResolutionPreset('1920x1080');
+      setWidth(1920);
+      setHeight(1080);
+      setBackgroundColor('#d8dde1');
+      setDriverPreset('purified-water-simulated');
+      setIncludeXgkSampleTags(true);
+    }
+  }, [screenTemplate]);
 
   if (flow === 'idle') return null;
 
@@ -66,7 +81,7 @@ export function NewProjectWizard() {
       backgroundColor,
       screenTemplate,
       driverPreset,
-      includeXgkSampleTags: driverPreset === 'ls-xgk-xgt-tcp' && includeXgkSampleTags,
+      includeXgkSampleTags: (driverPreset === 'ls-xgk-xgt-tcp' || driverPreset === 'ls-xgk-xgt-readonly' || screenTemplate === 'purified-water-isa101') && includeXgkSampleTags,
       xgtHost: xgtHost.trim() || '192.168.0.210',
       xgtPort: clampDimension(xgtPort, 1, 65535)
     };
@@ -81,7 +96,7 @@ export function NewProjectWizard() {
             <strong id="new-project-confirm-title">기존 프로젝트 저장</strong>
             <button type="button" onClick={cancelNewProject} title="취소">×</button>
           </header>
-          <p>현재 프로젝트에 저장되지 않은 변경 사항이 있습니다. 새 프로젝트를 만들기 전에 저장하시겠습니까?</p>
+          <p>현재 프로젝트에 저장되지 않은 변경 사항이 있습니다. 새 프로젝트를 만들기 전에 어떻게 처리할까요?</p>
           <footer>
             <button type="button" className="primary" onClick={() => void saveAndShowNewProjectWizard()}>저장 후 계속</button>
             <button type="button" onClick={discardAndShowNewProjectWizard}>저장 안 함</button>
@@ -93,7 +108,7 @@ export function NewProjectWizard() {
           <header>
             <div>
               <strong id="new-project-wizard-title">새 프로젝트 위자드</strong>
-              <span>해상도, 첫 화면, PLC 프리셋을 선택하면 바로 작화를 시작할 수 있습니다.</span>
+              <span>해상도, 첫 화면 템플릿, PLC/드라이버 프리셋을 선택하면 바로 작화를 시작할 수 있습니다.</span>
             </div>
             <button type="button" onClick={cancelNewProject} title="취소">×</button>
           </header>
@@ -162,7 +177,7 @@ export function NewProjectWizard() {
                 </select>
               </label>
               <p className="wizard-help">{drivers.find((driver) => driver.id === driverPreset)?.description}</p>
-              {driverPreset === 'ls-xgk-xgt-tcp' && (
+              {(driverPreset === 'ls-xgk-xgt-tcp' || driverPreset === 'ls-xgk-xgt-readonly' || screenTemplate === 'purified-water-isa101') && (
                 <>
                   <div className="wizard-two-columns">
                     <label>
@@ -176,7 +191,7 @@ export function NewProjectWizard() {
                   </div>
                   <label className="wizard-check">
                     <input type="checkbox" checked={includeXgkSampleTags} onChange={(event) => setIncludeXgkSampleTags(event.target.checked)} />
-                    <span>XGK 샘플 태그 생성: D200 uint16, D202 real32</span>
+                    <span>XGK 읽기 샘플 태그 생성: D200 uint16, D202 real32</span>
                   </label>
                 </>
               )}

@@ -2007,6 +2007,17 @@ select {
   font-size: 12px;
 }
 
+.runtime-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.runtime-panel-actions .runtime-export {
+  margin-bottom: 0;
+}
+
 .signature-modal {
   position: fixed;
   inset: 0;
@@ -2604,6 +2615,16 @@ body.resizing-row {
   color: #ffffff;
 }
 
+.library-summary-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+  padding: 0 4px;
+  color: #8fa4b4;
+  font-size: 10px;
+}
+
 .library-category-row {
   display: flex;
   align-items: center;
@@ -2614,6 +2635,20 @@ body.resizing-row {
   color: #b8c8d3;
   font-size: 12px;
   font-weight: 800;
+}
+
+.library-category-row span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-category-row em {
+  margin-left: auto;
+  color: #7d93a3;
+  font-size: 10px;
+  font-style: normal;
 }
 
 .object-tile-grid {
@@ -2627,7 +2662,7 @@ body.resizing-row {
   place-items: center;
   gap: 4px;
   min-width: 0;
-  height: 52px;
+  height: 68px;
   padding: 4px;
   border: 1px solid #293b48;
   border-radius: 2px;
@@ -2644,6 +2679,16 @@ body.resizing-row {
 .object-tile-grid span {
   max-width: 100%;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.object-tile-grid em {
+  max-width: 100%;
+  overflow: hidden;
+  color: #7f94a4;
+  font-size: 9px;
+  font-style: normal;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3013,6 +3058,15 @@ body.resizing-row {
   color: #6ee7d2;
 }
 
+.editor-command-notice {
+  margin-left: auto;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #8fd7ff;
+}
+
 .breadcrumb-home {
   display: inline-flex;
   align-items: center;
@@ -3326,6 +3380,80 @@ body.resizing-row {
   line-height: 1.5;
 }
 
+.direct-address-binder {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #2b4050;
+  border-radius: 4px;
+  background: #0b151d;
+}
+
+.direct-address-binder header {
+  display: grid;
+  gap: 3px;
+}
+
+.direct-address-binder header strong {
+  color: #eef7fb;
+  font-size: 12px;
+}
+
+.direct-address-binder header span {
+  color: #8ea4b6;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.three-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr) minmax(0, 0.95fr);
+  gap: 8px;
+}
+
+.direct-address-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.direct-address-actions button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid #325065;
+  border-radius: 3px;
+  background: #142330;
+  color: #e5f2f8;
+}
+
+.address-validation {
+  display: grid;
+  gap: 3px;
+  padding: 8px;
+  border: 1px solid #2b3e4d;
+  border-radius: 4px;
+  background: #0c141b;
+  color: #9fb0be;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.address-validation.ok {
+  border-color: #25584f;
+  color: #78d58a;
+}
+
+.address-validation.warning {
+  border-color: #725b27;
+  color: #f3c85b;
+}
+
+.address-validation.error {
+  border-color: #6b3a3a;
+  color: #ff9b9b;
+}
+
 .scripts-layout {
   display: grid;
   grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
@@ -3429,6 +3557,80 @@ body.resizing-row {
   font-size: 12px;
   line-height: 1.55;
   tab-size: 2;
+}
+
+.script-snippet-panel,
+.script-test-result {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #263642;
+  border-radius: 5px;
+  background: #0b151d;
+}
+
+.script-snippet-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: #9fb0be;
+  font-size: 11px;
+}
+
+.script-snippet-panel header strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #dce8ef;
+  font-size: 12px;
+}
+
+.script-snippet-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 7px;
+}
+
+.script-snippet-list button {
+  display: grid;
+  gap: 3px;
+  min-height: 54px;
+  padding: 8px;
+  border: 1px solid #2b3e4d;
+  border-radius: 4px;
+  background: #111d27;
+  color: #dce8ef;
+  text-align: left;
+}
+
+.script-snippet-list span,
+.script-test-result span,
+.script-test-result em {
+  color: #91a6b5;
+  font-size: 11px;
+  font-style: normal;
+}
+
+.script-test-result.ok {
+  border-color: #25584f;
+  background: #0b211c;
+}
+
+.script-test-result.error {
+  border-color: #6b3a3a;
+  background: #211212;
+}
+
+.script-test-result strong {
+  color: #dce8ef;
+}
+
+.script-test-result code {
+  padding: 5px 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #65e2cf;
 }
 
 .script-issues {
@@ -4258,6 +4460,9 @@ button.log-row:disabled {
 }
 
 .library-filter-row button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   min-height: 26px;
   padding: 0 10px;
   border: 1px solid #263642;
@@ -4273,8 +4478,144 @@ button.log-row:disabled {
   color: #d7efff;
 }
 
+.library-filter-row button em {
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  font-size: 10px;
+  font-style: normal;
+  text-align: center;
+}
+
+.symbol-library-toolbar {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px;
+  border: 1px solid #263642;
+  border-radius: 6px;
+  background: #0d1821;
+}
+
+.library-option-row,
+.symbol-library-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: #8fa4b4;
+  font-size: 11px;
+}
+
+.library-option-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.thumbnail-size-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid #263642;
+  border-radius: 4px;
+  background: #0a1117;
+}
+
+.thumbnail-size-toggle button {
+  min-height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: #8fa4b4;
+  font-size: 11px;
+}
+
+.thumbnail-size-toggle button.active {
+  background: #1c3141;
+  color: #e4f2fb;
+}
+
+.symbol-library-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.symbol-wizard-column {
+  position: sticky;
+  top: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.symbol-library-content,
+.symbol-library-section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.symbol-result-group {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.symbol-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 26px;
+  padding: 0 2px;
+  border-bottom: 1px solid #263642;
+  color: #cfe0ea;
+}
+
+.symbol-group-header strong {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.symbol-group-header span {
+  color: #8fa4b4;
+  font-size: 11px;
+}
+
+.library-empty-state {
+  display: grid;
+  gap: 4px;
+  padding: 18px;
+  border: 1px dashed #334958;
+  border-radius: 6px;
+  background: #0c151d;
+  color: #9fb0be;
+}
+
+.library-empty-state.compact {
+  margin-top: 6px;
+  padding: 12px;
+  font-size: 11px;
+}
+
+.library-empty-state strong {
+  color: #d7e5ef;
+  font-size: 13px;
+}
+
 .symbol-card-grid {
   grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+}
+
+.symbol-card-grid.compact {
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
 }
 
 .symbol-card {
@@ -4290,6 +4631,25 @@ button.log-row:disabled {
   display: grid;
   min-width: 0;
   gap: 4px;
+}
+
+.symbol-card-copy strong,
+.symbol-card-copy span,
+.symbol-card-copy p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.symbol-card-copy strong,
+.symbol-card-copy span {
+  white-space: nowrap;
+}
+
+.symbol-card-copy p {
+  display: -webkit-box;
+  margin: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .symbol-card-actions {
@@ -4570,6 +4930,11 @@ html[data-theme] .log-head,
 html[data-theme] .log-row,
 html[data-theme] .object-list-row,
 html[data-theme] .health-row,
+html[data-theme] .symbol-library-toolbar,
+html[data-theme] .symbol-group-header,
+html[data-theme] .library-empty-state,
+html[data-theme] .thumbnail-size-toggle,
+html[data-theme] .studio-card,
 html[data-theme] .bulk-edit-bar {
   border-color: var(--color-border);
 }
@@ -4578,7 +4943,10 @@ html[data-theme] .ribbon-tool,
 html[data-theme] .tree-inline-actions button,
 html[data-theme] .tree-leaf-row > button,
 html[data-theme] .library-mode button,
+html[data-theme] .library-filter-row button,
+html[data-theme] .thumbnail-size-toggle button,
 html[data-theme] .object-tile-grid button,
+html[data-theme] .studio-card button,
 html[data-theme] .screen-editor-toolbar button,
 html[data-theme] .screen-background-control,
 html[data-theme] .zoom-control button,
@@ -4601,7 +4969,12 @@ html[data-theme] .tree-inline-actions button:hover,
 html[data-theme] .tree-leaf-row > button:hover,
 html[data-theme] .library-mode button:hover,
 html[data-theme] .library-mode button.active,
+html[data-theme] .library-filter-row button:hover,
+html[data-theme] .library-filter-row button.active,
+html[data-theme] .thumbnail-size-toggle button:hover,
+html[data-theme] .thumbnail-size-toggle button.active,
 html[data-theme] .object-tile-grid button:hover,
+html[data-theme] .studio-card button:hover,
 html[data-theme] .screen-editor-toolbar button:hover,
 html[data-theme] .screen-editor-toolbar button.active,
 html[data-theme] .screen-background-control:hover,
@@ -4647,6 +5020,8 @@ html[data-theme] .search-mini,
 html[data-theme] .script-list,
 html[data-theme] .script-detail,
 html[data-theme] .animation-editor,
+html[data-theme] .symbol-library-toolbar,
+html[data-theme] .thumbnail-size-toggle,
 html[data-theme] .binding-choice-popover,
 html[data-theme] .tag-suggestion-popover,
 html[data-theme] .editor-context-menu {
@@ -4663,8 +5038,11 @@ html[data-theme] .empty-inspector,
 html[data-theme] .inspector-section,
 html[data-theme] .script-section,
 html[data-theme] .rule-block,
+html[data-theme] .direct-address-binder,
 html[data-theme] .preset-strip,
 html[data-theme] .wizard-card,
+html[data-theme] .studio-card,
+html[data-theme] .library-empty-state,
 html[data-theme] .switch-line,
 html[data-theme] .bulk-edit-bar {
   background: var(--color-panel-raised);
@@ -4749,11 +5127,37 @@ html[data-theme='light'] .tree-leaf-row > button:disabled {
   color: var(--color-text-muted);
 }
 
+html[data-theme='light'] .bottom-tabs button,
+html[data-theme='light'] .inspector-tabs button,
+html[data-theme='light'] .tab-button,
+html[data-theme='light'] .dock-panel-footer,
+html[data-theme='light'] .status-bar,
+html[data-theme='light'] .log-row,
+html[data-theme='light'] .object-list-row {
+  opacity: 1;
+  color: #263747;
+}
+
+html[data-theme='light'] .bottom-tabs button:not(.active):hover,
+html[data-theme='light'] .inspector-tabs button:not(.active):hover,
+html[data-theme='light'] .tab-button:not(.active):hover {
+  color: var(--color-text);
+}
+
+html[data-theme='light'] .bottom-tabs button.active,
+html[data-theme='light'] .inspector-tabs button.active,
+html[data-theme='light'] .tab-button.active {
+  color: #0d1822;
+  font-weight: 800;
+}
+
 html[data-theme] .dock-search,
 html[data-theme] .field-stack input,
 html[data-theme] .field-stack select,
 html[data-theme] .animation-editor input,
 html[data-theme] .animation-editor select,
+html[data-theme] .direct-address-binder input,
+html[data-theme] .direct-address-binder select,
 html[data-theme] .script-code,
 html[data-theme] .bulk-edit-bar input,
 html[data-theme] .bulk-edit-bar select,
@@ -4803,6 +5207,12 @@ html[data-theme] .effect-row svg,
 html[data-theme] .preset-strip span,
 html[data-theme] .wizard-card p,
 html[data-theme] .wizard-card label,
+html[data-theme] .symbol-card-copy span,
+html[data-theme] .symbol-card-copy p,
+html[data-theme] .library-summary-row,
+html[data-theme] .symbol-library-summary,
+html[data-theme] .library-option-row,
+html[data-theme] .direct-address-binder header span,
 html[data-theme] .timing-grid span {
   color: var(--color-text-muted);
 }
@@ -4818,7 +5228,14 @@ html[data-theme] .wizard-card button {
   color: var(--color-text);
 }
 
+html[data-theme] .direct-address-actions button {
+  border-color: var(--color-border);
+  background: var(--color-button-bg);
+  color: var(--color-text);
+}
+
 html[data-theme] .rule-block,
+html[data-theme] .direct-address-binder,
 html[data-theme] .preset-strip,
 html[data-theme] .wizard-card,
 html[data-theme] .switch-line {
@@ -4826,8 +5243,12 @@ html[data-theme] .switch-line {
 }
 
 html[data-theme] .rule-block-title,
+html[data-theme] .direct-address-binder header strong,
 html[data-theme] .preset-strip strong,
-html[data-theme] .wizard-card strong {
+html[data-theme] .wizard-card strong,
+html[data-theme] .symbol-card-copy strong,
+html[data-theme] .library-empty-state strong,
+html[data-theme] .symbol-group-header strong {
   color: var(--color-text);
 }
 
@@ -4862,6 +5283,9 @@ html[data-theme] .breadcrumb-home {
 }
 
 html[data-theme] .object-list-main em,
+html[data-theme] .object-tile-grid em,
+html[data-theme] .library-category-row,
+html[data-theme] .library-category-row em,
 html[data-theme] .object-list-help,
 html[data-theme] .screen-color-row,
 html[data-theme] .zoom-readout,
@@ -4871,7 +5295,8 @@ html[data-theme] .tag-group-tree > button em {
 }
 
 html[data-theme] .selected-chip,
-html[data-theme] .canvas-breadcrumb em {
+html[data-theme] .canvas-breadcrumb em,
+html[data-theme] .editor-command-notice {
   border-color: var(--color-border);
   background: var(--color-panel-sunken);
   color: var(--color-accent);

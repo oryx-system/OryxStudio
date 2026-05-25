@@ -1,7 +1,10 @@
 import type {
   AnimationPreset,
+  BindingRef,
+  BindingRole,
   BulkPropertyPatch,
   ElementAction,
+  ElementBindings,
   ElementEffect,
   ElementKind,
   ElementRule,
@@ -12,6 +15,8 @@ import type {
   SymbolWizardRequest,
   TagDropSuggestion
 } from './types';
+import { bindingForRole, bindingRefToTagName, setBindingForRole } from './bindingRefs';
+import { isCaptionVisibleByDefault } from './hmiDisplay';
 
 export const defaultEditorPreference: EditorPreference = {
   snapGrid: 16,
@@ -22,13 +27,62 @@ export const defaultEditorPreference: EditorPreference = {
 };
 
 export const animationPresets: AnimationPreset[] = [
-  { id: 'pump-run', name: '펌프 운전 회전', category: 'animation', description: 'RUN 태그가 ON일 때 펌프를 회전/강조합니다.', targetKinds: ['pump', 'motor', 'rotatingIndicator', 'centrifugalPump', 'verticalPump', 'compressor', 'blower', 'fan', 'conveyor', 'robotArm'], createRule: 'pump-run' },
-  { id: 'valve-open', name: '밸브 열림 색상', category: 'animation', description: 'OPEN 태그가 ON일 때 밸브를 녹색으로 표시합니다.', targetKinds: ['valve', 'switch', 'actuator'], createRule: 'valve-open' },
-  { id: 'tank-level', name: '탱크 수위', category: 'animation', description: '아날로그 수위 태그를 탱크 fill 애니메이션으로 연결합니다.', targetKinds: ['tank', 'gauge', 'mixer', 'reactor', 'silo', 'separator', 'flowMeter'], createRule: 'tank-level' },
-  { id: 'lamp-blink', name: '알람 램프 점멸', category: 'animation', description: '상태/알람 태그 ON일 때 램프가 점멸합니다.', targetKinds: ['lamp'], createRule: 'lamp-blink' },
-  { id: 'pipe-flow', name: '배관 유동', category: 'animation', description: 'FLOW/RUN 태그가 ON일 때 배관 흐름을 표시합니다.', targetKinds: ['pipe'], createRule: 'pipe-flow' },
-  { id: 'alarm-color', name: '고/저 알람 색상', category: 'animation', description: '임계값 이상일 때 색상을 경고색으로 바꿉니다.', targetKinds: ['number', 'gauge', 'tank'], createRule: 'alarm-color' },
-  { id: 'number-threshold', name: '숫자 임계값 색상', category: 'animation', description: '숫자 표시가 기준값을 넘으면 문자 색상이 바뀝니다.', targetKinds: ['number', 'string'], createRule: 'number-threshold' }
+  {
+    id: 'pump-run',
+    name: '펌프 운전 회전',
+    category: 'animation',
+    description: 'RUN 태그가 ON이면 펌프/회전기를 회전시키고 운전색으로 강조합니다.',
+    targetKinds: ['pump', 'motor', 'rotatingIndicator', 'centrifugalPump', 'verticalPump', 'compressor', 'blower', 'fan', 'conveyor', 'robotArm'],
+    createRule: 'pump-run'
+  },
+  {
+    id: 'valve-open',
+    name: '밸브 열림 색상',
+    category: 'animation',
+    description: 'OPEN 태그가 ON이면 밸브를 열림 색상으로 표시합니다.',
+    targetKinds: ['valve', 'switch', 'actuator'],
+    createRule: 'valve-open'
+  },
+  {
+    id: 'tank-level',
+    name: '탱크 수위',
+    category: 'animation',
+    description: '아날로그 수위 태그를 탱크 fill 또는 값 색상에 연결합니다.',
+    targetKinds: ['tank', 'gauge', 'mixer', 'reactor', 'silo', 'separator', 'flowMeter'],
+    createRule: 'tank-level'
+  },
+  {
+    id: 'lamp-blink',
+    name: '램프 점멸',
+    category: 'animation',
+    description: '상태/알람 태그가 ON이면 램프를 점멸합니다.',
+    targetKinds: ['lamp'],
+    createRule: 'lamp-blink'
+  },
+  {
+    id: 'pipe-flow',
+    name: '배관 유동',
+    category: 'animation',
+    description: 'FLOW/RUN 태그가 ON이면 배관 유동감을 표시합니다.',
+    targetKinds: ['pipe'],
+    createRule: 'pipe-flow'
+  },
+  {
+    id: 'alarm-color',
+    name: '고/저 알람 색상',
+    category: 'animation',
+    description: '임계값 이상이면 오브젝트 색상을 경고색으로 바꿉니다.',
+    targetKinds: ['number', 'gauge', 'tank'],
+    createRule: 'alarm-color'
+  },
+  {
+    id: 'number-threshold',
+    name: '숫자 임계값 색상',
+    category: 'animation',
+    description: '숫자 표시가 기준값을 넘으면 문자 색상을 바꿉니다.',
+    targetKinds: ['number', 'string'],
+    createRule: 'number-threshold'
+  }
 ];
 
 export function suggestObjectsForTags(tags: StudioTag[]): TagDropSuggestion[] {
@@ -107,42 +161,47 @@ export function suggestObjectsForTags(tags: StudioTag[]): TagDropSuggestion[] {
       confidence: 0.8,
       tagNames: [primary.name],
       bindings: { valueTag: primary.name },
-      reason: '아날로그/워드 태그는 숫자 표시나 게이지에 적합합니다.'
+      reason: '아날로그/워드 태그는 숫자 표시 또는 게이지에 적합합니다.'
     });
   }
 
   return uniqueSuggestions(suggestions).sort((a, b) => b.confidence - a.confidence);
 }
 
-export function applyAnimationPreset(element: HmiElement, presetId: string, tagName?: string): HmiElement {
+export function applyAnimationPreset(element: HmiElement, presetId: string, tagRef?: BindingRef): HmiElement {
   const preset = animationPresets.find((item) => item.id === presetId);
   if (!preset) return element;
-  const tag = tagName ?? element.bindings?.stateTag ?? element.bindings?.valueTag ?? element.tagName;
+  const tag = tagRef ?? bindingForRole(element.bindings, 'state') ?? bindingForRole(element.bindings, 'value') ?? element.tagName;
+  const tagName = bindingRefToTagName(tag);
   const rule = createPresetRule(preset, tag, element.kind);
   return {
     ...element,
-    tagName: element.tagName ?? tag,
-    bindings: { ...element.bindings, valueTag: element.bindings?.valueTag ?? tag, stateTag: element.bindings?.stateTag ?? tag },
+    tagName: element.tagName ?? tagName,
+    bindings: tag ? ensureRoleBindings(element.bindings, tag) : element.bindings,
     rules: [rule, ...(element.rules ?? []).filter((item) => item.id !== rule.id)]
   };
 }
 
-export function createPresetRule(preset: AnimationPreset, tagName: string | undefined, kind: ElementKind): ElementRule {
+export function createPresetRule(preset: AnimationPreset, tagRef: BindingRef | undefined, kind: ElementKind): ElementRule {
   const effects: ElementEffect[] = [];
   const actions: ElementAction[] = [];
+  const tagName = bindingRefToTagName(tagRef);
+  const refPatch = typeof tagRef === 'object' ? { tagRef } : {};
   const conditionType = tagName ? (preset.createRule === 'alarm-color' || preset.createRule === 'number-threshold' || preset.createRule === 'tank-level' ? 'word' : 'bit') : 'always';
   const conditions = conditionType === 'always'
     ? [{ id: `${preset.id}-always`, type: 'always' as const }]
     : conditionType === 'word'
-      ? [{ id: `${preset.id}-word`, type: 'word' as const, tagName, operator: preset.createRule === 'tank-level' ? '>=' as const : '>' as const, value: preset.createRule === 'tank-level' ? 0 : 80 }]
-      : [{ id: `${preset.id}-bit`, type: 'bit' as const, tagName, bitMode: 'on' as const }];
+      ? [{ id: `${preset.id}-word`, type: 'word' as const, tagName, ...refPatch, operator: preset.createRule === 'tank-level' ? '>=' as const : '>' as const, value: preset.createRule === 'tank-level' ? 0 : 80 }]
+      : [{ id: `${preset.id}-bit`, type: 'bit' as const, tagName, ...refPatch, bitMode: 'on' as const }];
 
   if (preset.createRule === 'pump-run') {
     effects.push(effect('rotate', { value: 0, secondValue: 359, periodMs: 900, cycleMode: 'begin-end' }));
     effects.push(effect('fillColor', { color: '#5bc879' }));
   }
   if (preset.createRule === 'valve-open') effects.push(effect('fillColor', { color: '#6ccf63' }));
-  if (preset.createRule === 'tank-level') effects.push(effect(kind === 'tank' ? 'height' : 'fillColor', kind === 'tank' ? { tagName, scale: { inputMin: 0, inputMax: 100, outputMin: 24, outputMax: 430 } } : { color: '#5ba7ff' }));
+  if (preset.createRule === 'tank-level') {
+    effects.push(effect(kind === 'tank' ? 'height' : 'fillColor', kind === 'tank' ? { tagName, ...refPatch, scale: { inputMin: 0, inputMax: 100, outputMin: 24, outputMax: 430 } } : { color: '#5ba7ff' }));
+  }
   if (preset.createRule === 'lamp-blink') {
     effects.push(effect('blink', { periodMs: 500 }));
     effects.push(effect('fillColor', { color: '#f6c343' }));
@@ -183,52 +242,81 @@ export function applyBulkPropertyPatch(elements: HmiElement[], selectedIds: stri
 
 export function createWizardElements(request: SymbolWizardRequest): HmiElement[] {
   const prefix = request.tagPrefix.trim() || request.label;
+  const bindings = (roles: Partial<Record<BindingRole, string>>): ElementBindings => roleBindings(roles, request.directBindings);
+
   if (request.symbolKind === 'pump') {
     return [
-      baseElement('pump', request, 0, 0, 260, 170, { stateTag: `${prefix}.RUN`, writeTag: `${prefix}.CMD`, valueTag: `${prefix}.CURRENT` }),
-      baseElement('button', request, 0, 188, 120, 48, { writeTag: `${prefix}.CMD` }, '기동', 1),
-      baseElement('button', request, 136, 188, 120, 48, { writeTag: `${prefix}.CMD` }, '정지', 0),
-      baseElement('number', request, 280, 30, 170, 76, { valueTag: `${prefix}.CURRENT` }, '전류')
+      baseElement('pump', request, 0, 0, 260, 170, bindings({ state: `${prefix}.RUN`, write: `${prefix}.CMD`, value: `${prefix}.CURRENT` })),
+      baseElement('button', request, 0, 188, 120, 48, bindings({ write: `${prefix}.CMD`, state: `${prefix}.RUN` }), '기동', 1),
+      baseElement('button', request, 136, 188, 120, 48, bindings({ write: `${prefix}.CMD`, state: `${prefix}.RUN` }), '정지', 0),
+      baseElement('number', request, 280, 30, 170, 76, bindings({ value: `${prefix}.CURRENT` }), '전류')
     ];
   }
-  if (request.symbolKind === 'tank') return [baseElement('tank', request, 0, 0, 250, 430, { valueTag: `${prefix}.LEVEL` }, request.label)];
-  if (request.symbolKind === 'valve') return [baseElement('valve', request, 0, 0, 190, 140, { stateTag: `${prefix}.OPEN`, writeTag: `${prefix}.OPEN` }, request.label)];
-  if (request.symbolKind === 'alarm') return [baseElement('alarmView', request, 0, 0, 360, 180, { valueTag: `${prefix}.ALARM` }, request.label)];
-  if (request.symbolKind === 'trend') return [baseElement('trend', request, 0, 0, 380, 190, { valueTag: `${prefix}.PV` }, request.label)];
+  if (request.symbolKind === 'tank') return [baseElement('tank', request, 0, 0, 250, 430, bindings({ value: `${prefix}.LEVEL` }), request.label)];
+  if (request.symbolKind === 'valve') return [baseElement('valve', request, 0, 0, 190, 140, bindings({ state: `${prefix}.OPEN`, write: `${prefix}.OPEN` }), request.label)];
+  if (request.symbolKind === 'alarm') return [baseElement('alarmView', request, 0, 0, 360, 180, bindings({ alarm: `${prefix}.ALARM`, value: `${prefix}.ALARM` }), request.label)];
+  if (request.symbolKind === 'trend') return [baseElement('trend', request, 0, 0, 380, 190, bindings({ value: `${prefix}.PV` }), request.label)];
+
   if (request.symbolKind === 'rotating') {
     return [
-      baseElement('centrifugalPump', request, 0, 10, 280, 190, { stateTag: `${prefix}.RUN`, writeTag: `${prefix}.CMD`, valueTag: `${prefix}.CURRENT` }, `${prefix} 펌프`),
-      baseElement('compressor', request, 340, 0, 300, 200, { stateTag: `${prefix}.COMP.RUN`, writeTag: `${prefix}.COMP.CMD`, valueTag: `${prefix}.PRESSURE` }, `${prefix} 컴프레서`),
-      baseElement('fan', request, 700, 8, 190, 190, { stateTag: `${prefix}.FAN.RUN`, writeTag: `${prefix}.FAN.CMD` }, `${prefix} 팬`),
-      baseElement('number', request, 0, 230, 190, 78, { valueTag: `${prefix}.CURRENT` }, '전류')
+      baseElement('centrifugalPump', request, 0, 10, 280, 190, bindings({ state: `${prefix}.RUN`, write: `${prefix}.CMD`, value: `${prefix}.CURRENT` }), `${prefix} 펌프`),
+      baseElement('compressor', request, 340, 0, 300, 200, bindings({ state: `${prefix}.COMP.RUN`, write: `${prefix}.COMP.CMD`, value: `${prefix}.PRESSURE` }), `${prefix} 컴프레서`),
+      baseElement('fan', request, 700, 8, 190, 190, bindings({ state: `${prefix}.FAN.RUN`, write: `${prefix}.FAN.CMD` }), `${prefix} 팬`),
+      baseElement('number', request, 0, 230, 190, 78, bindings({ value: `${prefix}.CURRENT` }), '전류')
     ];
   }
   if (request.symbolKind === 'vessel') {
     return [
-      baseElement('reactor', request, 0, 0, 280, 360, { valueTag: `${prefix}.LEVEL`, stateTag: `${prefix}.AGITATOR.RUN` }, `${prefix} 반응기`),
-      baseElement('separator', request, 340, 70, 340, 220, { valueTag: `${prefix}.LEVEL`, stateTag: `${prefix}.RUN` }, `${prefix} 세퍼레이터`),
-      baseElement('filter', request, 730, 20, 230, 310, { stateTag: `${prefix}.FILTER.OK`, valueTag: `${prefix}.DP` }, `${prefix} 필터`)
+      baseElement('reactor', request, 0, 0, 280, 360, bindings({ value: `${prefix}.LEVEL`, state: `${prefix}.AGITATOR.RUN` }), `${prefix} 반응기`),
+      baseElement('separator', request, 340, 70, 340, 220, bindings({ value: `${prefix}.LEVEL`, state: `${prefix}.RUN` }), `${prefix} 세퍼레이터`),
+      baseElement('filter', request, 730, 20, 230, 310, bindings({ state: `${prefix}.FILTER.OK`, value: `${prefix}.DP` }), `${prefix} 필터`)
     ];
   }
   if (request.symbolKind === 'utility') {
     return [
-      baseElement('heatExchanger', request, 0, 60, 370, 180, { stateTag: `${prefix}.HX.RUN`, valueTag: `${prefix}.TEMP` }, `${prefix} 열교환기`),
-      baseElement('boiler', request, 430, 0, 310, 270, { stateTag: `${prefix}.BOILER.RUN`, valueTag: `${prefix}.STEAM_PRESS` }, `${prefix} 보일러`),
-      baseElement('coolingTower', request, 790, -20, 270, 320, { stateTag: `${prefix}.CT.RUN`, valueTag: `${prefix}.CT_TEMP` }, `${prefix} 냉각탑`)
+      baseElement('heatExchanger', request, 0, 60, 370, 180, bindings({ state: `${prefix}.HX.RUN`, value: `${prefix}.TEMP` }), `${prefix} 열교환기`),
+      baseElement('boiler', request, 430, 0, 310, 270, bindings({ state: `${prefix}.BOILER.RUN`, value: `${prefix}.STEAM_PRESS` }), `${prefix} 보일러`),
+      baseElement('coolingTower', request, 790, -20, 270, 320, bindings({ state: `${prefix}.CT.RUN`, value: `${prefix}.CT_TEMP` }), `${prefix} 냉각탑`)
     ];
   }
   if (request.symbolKind === 'packaging') {
     return [
-      baseElement('conveyor', request, 0, 90, 370, 160, { stateTag: `${prefix}.CV.RUN`, writeTag: `${prefix}.CV.CMD` }, `${prefix} 컨베이어`),
-      baseElement('robotArm', request, 420, 20, 270, 260, { stateTag: `${prefix}.ROBOT.RUN`, writeTag: `${prefix}.ROBOT.CMD` }, `${prefix} 로봇`),
-      baseElement('controlPanel', request, 750, 0, 240, 310, { stateTag: `${prefix}.PANEL.OK`, alarmTag: `${prefix}.PANEL.ALARM` }, `${prefix} 제어반`),
-      baseElement('sensor', request, 1030, 80, 140, 160, { stateTag: `${prefix}.SENSOR.OK`, valueTag: `${prefix}.COUNT` }, `${prefix} 센서`)
+      baseElement('conveyor', request, 0, 90, 370, 160, bindings({ state: `${prefix}.CV.RUN`, write: `${prefix}.CV.CMD` }), `${prefix} 컨베이어`),
+      baseElement('robotArm', request, 420, 20, 270, 260, bindings({ state: `${prefix}.ROBOT.RUN`, write: `${prefix}.ROBOT.CMD` }), `${prefix} 로봇`),
+      baseElement('controlPanel', request, 750, 0, 240, 310, bindings({ state: `${prefix}.PANEL.OK`, alarm: `${prefix}.PANEL.ALARM` }), `${prefix} 제어반`),
+      baseElement('sensor', request, 1030, 80, 140, 160, bindings({ state: `${prefix}.SENSOR.OK`, value: `${prefix}.COUNT` }), `${prefix} 센서`)
     ];
   }
+  if (request.symbolKind === 'faceplate') {
+    return [
+      baseElement('text', request, 0, 0, 420, 48, {}, `${prefix} Faceplate`),
+      baseElement('lamp', request, 0, 68, 180, 54, bindings({ state: `${prefix}.RUN` }), '상태'),
+      baseElement('number', request, 200, 68, 200, 74, bindings({ value: `${prefix}.PV` }), '현재값'),
+      baseElement('button', request, 0, 164, 130, 48, bindings({ write: `${prefix}.CMD`, state: `${prefix}.RUN` }), '기동', 1),
+      baseElement('button', request, 144, 164, 130, 48, bindings({ write: `${prefix}.CMD`, state: `${prefix}.RUN` }), '정지', 0),
+      baseElement('trend', request, 0, 238, 420, 150, bindings({ value: `${prefix}.PV` }), '미니 트렌드'),
+      baseElement('alarmView', request, 0, 404, 420, 120, bindings({ alarm: `${prefix}.ALARM` }), '알람')
+    ];
+  }
+  if (request.symbolKind === 'isaOverview') {
+    return [
+      baseElement('text', request, 0, 0, 520, 52, {}, `${prefix} ISA-101 Overview`),
+      baseElement('tank', request, 40, 140, 180, 300, bindings({ value: `${prefix}.TANK.LEVEL`, alarm: `${prefix}.TANK.ALARM` }), 'T-101'),
+      baseElement('pipe', request, 220, 290, 230, 34, bindings({ state: `${prefix}.FLOW.OK` }), '유입 배관'),
+      baseElement('pump', request, 450, 230, 210, 150, bindings({ state: `${prefix}.PUMP.RUN`, write: `${prefix}.PUMP.CMD`, value: `${prefix}.PUMP.CURRENT`, alarm: `${prefix}.PUMP.ALARM` }), 'P-101'),
+      baseElement('pipe', request, 660, 290, 260, 34, bindings({ state: `${prefix}.FLOW.OK` }), '유출 배관'),
+      baseElement('valve', request, 920, 245, 150, 120, bindings({ state: `${prefix}.VALVE.OPEN`, write: `${prefix}.VALVE.CMD` }), 'MV-201'),
+      baseElement('number', request, 40, 474, 190, 72, bindings({ value: `${prefix}.TANK.LEVEL`, alarm: `${prefix}.TANK.ALARM` }), '수위'),
+      baseElement('number', request, 450, 404, 190, 72, bindings({ value: `${prefix}.PUMP.CURRENT`, alarm: `${prefix}.PUMP.ALARM` }), '전류'),
+      baseElement('trend', request, 700, 430, 350, 150, bindings({ value: `${prefix}.FLOW.PV` }), '공정 트렌드'),
+      baseElement('alarmView', request, 40, 580, 1010, 130, bindings({ alarm: `${prefix}.ALARM` }), '알람 배너')
+    ];
+  }
+
   return [
-    baseElement('pump', request, 0, 0, 250, 170, { stateTag: `${prefix}.PUMP.RUN`, writeTag: `${prefix}.PUMP.CMD` }, '펌프'),
-    baseElement('tank', request, 320, -120, 230, 390, { valueTag: `${prefix}.TANK.LEVEL` }, '탱크'),
-    baseElement('valve', request, 620, 20, 180, 130, { stateTag: `${prefix}.VALVE.OPEN` }, '밸브')
+    baseElement('pump', request, 0, 0, 250, 170, bindings({ state: `${prefix}.PUMP.RUN`, write: `${prefix}.PUMP.CMD` }), '펌프'),
+    baseElement('tank', request, 320, -120, 230, 390, bindings({ value: `${prefix}.TANK.LEVEL` }), '탱크'),
+    baseElement('valve', request, 620, 20, 180, 130, bindings({ state: `${prefix}.VALVE.OPEN` }), '밸브')
   ];
 }
 
@@ -285,6 +373,7 @@ function replaceTagPrefix(element: HmiElement, prefix: string): HmiElement {
     tagName: rewrite(element.tagName),
     bindings: element.bindings
       ? {
+          ...element.bindings,
           valueTag: rewrite(element.bindings.valueTag),
           writeTag: rewrite(element.bindings.writeTag),
           stateTag: rewrite(element.bindings.stateTag),
@@ -304,11 +393,11 @@ function baseElement(
   dy: number,
   width: number,
   height: number,
-  bindings: HmiElement['bindings'],
+  bindings: ElementBindings,
   label = request.label,
   setValue?: number | string
 ): HmiElement {
-  const tagName = bindings?.stateTag ?? bindings?.valueTag ?? bindings?.writeTag;
+  const tagName = bindingRefToTagName(bindingForRole(bindings, 'state') ?? bindingForRole(bindings, 'value') ?? bindingForRole(bindings, 'write'));
   return {
     id: `${kind}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
     kind,
@@ -317,6 +406,7 @@ function baseElement(
     width,
     height,
     label,
+    showCaption: isCaptionVisibleByDefault(kind),
     tagName,
     bindings,
     color: request.color,
@@ -324,4 +414,24 @@ function baseElement(
     security: request.requireSignature ? { requireSignature: true, signatureMeaning: 'responsibility' } : undefined,
     rules: []
   };
+}
+
+function ensureRoleBindings(bindings: ElementBindings | undefined, tag: BindingRef): ElementBindings {
+  const next = { ...(bindings ?? {}) };
+  let updated = next;
+  if (!bindingForRole(updated, 'value')) updated = setBindingForRole(updated, 'value', tag);
+  if (!bindingForRole(updated, 'state')) updated = setBindingForRole(updated, 'state', tag);
+  return updated;
+}
+
+function roleBindings(tags: Partial<Record<BindingRole, string>>, directBindings: SymbolWizardRequest['directBindings'] = {}): ElementBindings {
+  let bindings: ElementBindings = {};
+  const roles: BindingRole[] = ['value', 'write', 'state', 'text', 'color', 'image', 'alarm', 'quality'];
+  for (const role of roles) {
+    const direct = directBindings[role];
+    const tag = tags[role];
+    if (direct) bindings = setBindingForRole(bindings, role, direct);
+    else if (tag) bindings = setBindingForRole(bindings, role, tag);
+  }
+  return bindings;
 }

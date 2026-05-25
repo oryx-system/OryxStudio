@@ -238,11 +238,12 @@ function ObjectLibrary({ labels }: { labels: ExplorerLabels }) {
   const [query, setQuery] = React.useState('');
   const [mode, setMode] = React.useState<'favorites' | 'all'>('favorites');
   const favoriteKinds = new Set<ElementKind>(['text', 'number', 'input', 'button', 'lamp', 'switch', 'tank', 'pump', 'centrifugalPump', 'verticalPump', 'compressor', 'fan', 'valve', 'pipe', 'heatExchanger', 'conveyor', 'gauge']);
+  const normalizedQuery = query.trim().toLowerCase();
   const localized = objectLibrary.map((entry) => toTemplate(entry, labels.ko));
   const filtered = localized.filter((entry) => {
     const inMode = mode === 'all' || favoriteKinds.has(entry.kind);
-    return inMode && `${entry.category} ${entry.label} ${entry.kind}`.toLowerCase().includes(query.toLowerCase());
-  });
+    return inMode && `${entry.category} ${entry.label} ${entry.kind}`.toLowerCase().includes(normalizedQuery);
+  }).sort((left, right) => categoryRank(left.category, labels.ko) - categoryRank(right.category, labels.ko) || left.label.localeCompare(right.label, labels.ko ? 'ko' : 'en'));
   const categories = [...new Set(filtered.map((entry) => entry.category))];
 
   function addElement(entry: ObjectPlacementTemplate) {
@@ -266,11 +267,22 @@ function ObjectLibrary({ labels }: { labels: ExplorerLabels }) {
         <button type="button" className={mode === 'favorites' ? 'active' : ''} onClick={() => setMode('favorites')}>{labels.favorites}</button>
         <button type="button" className={mode === 'all' ? 'active' : ''} onClick={() => setMode('all')}>{labels.all}</button>
       </div>
+      <div className="library-summary-row">
+        <span>{labels.objectCount(filtered.length, localized.length)}</span>
+        <span>{mode === 'favorites' ? labels.favoriteMode : labels.allMode}</span>
+      </div>
+      {categories.length === 0 && (
+        <div className="library-empty-state compact">
+          <strong>{labels.noObjectsTitle}</strong>
+          <span>{labels.noObjectsBody}</span>
+        </div>
+      )}
       {categories.map((category) => (
         <section key={category}>
           <div className="library-category-row">
             <ChevronDown size={13} />
             <span>{category}</span>
+            <em>{filtered.filter((entry) => entry.category === category).length}</em>
           </div>
           <div className="object-tile-grid">
             {filtered.filter((entry) => entry.category === category).map((entry) => (
@@ -280,10 +292,11 @@ function ObjectLibrary({ labels }: { labels: ExplorerLabels }) {
                 draggable
                 onDragStart={(event) => dragStart(event, entry)}
                 onClick={() => addElement(entry)}
-                title={labels.placeObject}
+                title={labels.objectTooltip(entry)}
               >
                 <VectorSymbolThumbnail symbol={vectorMetadataForKind(entry.kind)} kind={entry.kind} label={entry.label} width={58} height={42} />
                 <span>{entry.label}</span>
+                <em>{labels.kindBadge(entry.kind)} · {entry.width}x{entry.height}</em>
               </button>
             ))}
           </div>
@@ -336,6 +349,14 @@ function toTemplate(entry: LibraryItem, ko: boolean): ObjectPlacementTemplate {
   };
 }
 
+function categoryRank(category: string, ko: boolean): number {
+  const order = ko
+    ? ['기본 오브젝트', '램프/스위치', '공정 심볼', '3D 공정 장비', '3D 탱크/용기', '3D 밸브/계장', '3D 유틸리티', '3D 물류/전장', '계측기', '데이터', '화면', '이미지/도형']
+    : ['Basic Objects', 'Lamps/Switches', 'Process Symbols', '3D Process Equipment', '3D Tanks/Vessels', '3D Valve/Instrumentation', '3D Utilities', '3D Logistics/Electrical', 'Instruments', 'Data', 'Screens', 'Image/Shapes'];
+  const index = order.indexOf(category);
+  return index === -1 ? order.length : index;
+}
+
 type ExplorerLabels = ReturnType<typeof explorerLabels>;
 
 function explorerLabels(locale: 'ko' | 'en') {
@@ -381,6 +402,19 @@ function explorerLabels(locale: 'ko' | 'en') {
     favorites: ko ? '즐겨찾기' : 'Favorites',
     all: ko ? '모두' : 'All',
     placeObject: ko ? '클릭 배치 또는 캔버스로 드래그' : 'Click to place or drag onto canvas',
+    favoriteMode: ko ? '주요 오브젝트' : 'Core objects',
+    allMode: ko ? '전체 라이브러리' : 'Full library',
+    noObjectsTitle: ko ? '표시할 오브젝트가 없습니다.' : 'No objects to show.',
+    noObjectsBody: ko ? '검색어를 지우거나 전체 라이브러리로 전환하세요.' : 'Clear the search text or switch to the full library.',
+    objectCount: (shown: number, total: number) => ko ? `${shown}/${total}개 표시` : `${shown}/${total} shown`,
+    kindBadge: (kind: ElementKind) => {
+      const vector = Boolean(vectorMetadataForKind(kind));
+      if (vector) return ko ? '벡터' : 'Vector';
+      return ko ? '표준' : 'Standard';
+    },
+    objectTooltip: (entry: ObjectPlacementTemplate) => ko
+      ? `${entry.label} 배치 · ${entry.category} · 기본 크기 ${entry.width}x${entry.height}`
+      : `Place ${entry.label} · ${entry.category} · default ${entry.width}x${entry.height}`,
     deleteScreenConfirm: (name: string) => ko ? `${name} 화면을 삭제할까요?` : `Delete screen ${name}?`,
     openLabel: (label: string) => ko ? `${label} 열기` : `Open ${label}`,
     rootLabel: (label: string) => ko ? `${label} 루트` : `${label} root`

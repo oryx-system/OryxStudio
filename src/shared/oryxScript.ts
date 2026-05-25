@@ -1,4 +1,5 @@
 import type {
+  DirectAddressBinding,
   HmiElement,
   HmiEventType,
   HmiScreen,
@@ -8,6 +9,7 @@ import type {
   ScriptTagWrite,
   StudioTag
 } from './types';
+import { directAddressTagName } from './bindingRefs';
 
 type AsyncFunctionConstructor = new (...args: string[]) => (...args: unknown[]) => Promise<unknown>;
 
@@ -95,6 +97,26 @@ export async function executeOryxScript(context: ScriptExecutionContext): Promis
         return true;
       }
     }),
+    plc: Object.freeze({
+      read: (binding: DirectAddressBinding) => {
+        const tag = tagMap.get(directAddressTagName(binding));
+        if (!tag) throw new Error(`Unknown direct address: ${binding.connectionId}/${binding.address}`);
+        return tag.value;
+      },
+      quality: (binding: DirectAddressBinding) => {
+        const tag = tagMap.get(directAddressTagName(binding));
+        if (!tag) throw new Error(`Unknown direct address: ${binding.connectionId}/${binding.address}`);
+        return tag.quality;
+      },
+      write: async (binding: DirectAddressBinding, value: number | string | boolean, options?: { requireSignature?: boolean; reason?: string }) => {
+        const tagName = directAddressTagName(binding);
+        const tag = tagMap.get(tagName);
+        if (!tag) throw new Error(`Unknown direct address: ${binding.connectionId}/${binding.address}`);
+        if (!tag.writable) throw new Error(`Read-only direct address: ${binding.connectionId}/${binding.address}`);
+        writes.push({ tagName, value: typeof value === 'boolean' ? Number(value) : value, requireSignature: options?.requireSignature, reason: options?.reason });
+        return true;
+      }
+    }),
     screen: Object.freeze({
       open: (target: string) => {
         const screen = screenByIdOrName.get(target);
@@ -105,7 +127,8 @@ export async function executeOryxScript(context: ScriptExecutionContext): Promis
       setText: (elementId: string, label: string) => setPatch(elementId, { label }),
       setVisible: (elementId: string, visible: boolean) => setPatch(elementId, { hidden: !visible }),
       move: (elementId: string, x: number, y: number) => setPatch(elementId, { x: Number(x), y: Number(y) }),
-      rotate: (elementId: string, rotation: number) => setPatch(elementId, { rotation: Number(rotation) })
+      rotate: (elementId: string, rotation: number) => setPatch(elementId, { rotation: Number(rotation) }),
+      flip: (elementId: string, axis: 'horizontal' | 'vertical') => setPatch(elementId, axis === 'horizontal' ? { flipX: true } : { flipY: true })
     }),
     object: Object.freeze({
       id: context.element.id,
@@ -115,7 +138,8 @@ export async function executeOryxScript(context: ScriptExecutionContext): Promis
       setText: (label: string) => setPatch(context.element.id, { label }),
       setVisible: (visible: boolean) => setPatch(context.element.id, { hidden: !visible }),
       move: (x: number, y: number) => setPatch(context.element.id, { x: Number(x), y: Number(y) }),
-      rotate: (rotation: number) => setPatch(context.element.id, { rotation: Number(rotation) })
+      rotate: (rotation: number) => setPatch(context.element.id, { rotation: Number(rotation) }),
+      flip: (axis: 'horizontal' | 'vertical') => setPatch(context.element.id, axis === 'horizontal' ? { flipX: true } : { flipY: true })
     }),
     audit: Object.freeze({
       log: (message: string) => auditMessages.push(String(message).slice(0, 500))
@@ -130,9 +154,9 @@ export async function executeOryxScript(context: ScriptExecutionContext): Promis
 
   try {
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as AsyncFunctionConstructor;
-    const fn = new AsyncFunction('tags', 'screen', 'object', 'audit', 'runtime', '"use strict";\n' + context.script.code);
+    const fn = new AsyncFunction('tags', 'plc', 'screen', 'object', 'audit', 'runtime', '"use strict";\n' + context.script.code);
     await withTimeout(
-      fn(api.tags, api.screen, api.object, api.audit, api.runtime),
+      fn(api.tags, api.plc, api.screen, api.object, api.audit, api.runtime),
       Math.max(50, Math.min(1000, context.script.timeoutMs || 250)),
       context.script.name
     );

@@ -1,5 +1,6 @@
 ﻿import { Circle, Ellipse, Line, Rect, Text } from 'react-konva';
 import type { HmiElement } from '../../../shared/types';
+import { CaptionText } from './caption';
 
 export function renderUtilityElement(element: HmiElement, active: boolean) {
   if (element.kind === 'heatExchanger') return <HeatExchanger element={element} active={active} />;
@@ -9,7 +10,7 @@ export function renderUtilityElement(element: HmiElement, active: boolean) {
 function HeatExchanger({ element, active }: { element: HmiElement; active: boolean }) {
   return (
     <>
-      <Text text={element.label} fill="#f5f8fb" y={0} width={element.width} align="center" fontSize={14} fontStyle="bold" />
+      <CaptionText element={element} fill="#f5f8fb" y={0} width={element.width} align="center" fontSize={14} fontStyle="bold" ellipsis />
       <Rect x={element.width * 0.1} y={element.height * 0.34} width={element.width * 0.8} height={element.height * 0.42} fillLinearGradientStartPoint={{ x: 0, y: 0 }} fillLinearGradientEndPoint={{ x: element.width * 0.8, y: 0 }} fillLinearGradientColorStops={[0, '#37454e', 0.16, '#d9e0e3', 0.5, '#687780', 0.84, '#d9e0e3', 1, '#34424a']} stroke="#aebbc0" strokeWidth={2.4} cornerRadius={28} />
       {[0.22, 0.36, 0.5, 0.64, 0.78].map((x) => (
         <Line key={x} points={[element.width * x, element.height * 0.39, element.width * x, element.height * 0.71]} stroke={active ? '#7bdcff' : '#7f8d95'} strokeWidth={3} opacity={0.8} />
@@ -27,7 +28,7 @@ function UtilityUnit({ element, active, variant }: { element: HmiElement; active
   const accent = hot ? '#ffb86b' : '#68d8ff';
   return (
     <>
-      <Text text={element.label} fill="#f5f8fb" y={0} width={element.width} align="center" fontSize={14} fontStyle="bold" />
+      <CaptionText element={element} fill="#f5f8fb" y={0} width={element.width} align="center" fontSize={14} fontStyle="bold" ellipsis />
       {tower ? (
         <>
           <Line points={[element.width * 0.25, element.height * 0.88, element.width * 0.38, element.height * 0.18, element.width * 0.62, element.height * 0.18, element.width * 0.75, element.height * 0.88]} closed fill="#46555e" stroke="#b9c6ca" strokeWidth={2.3} />

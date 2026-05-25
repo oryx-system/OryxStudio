@@ -9,6 +9,9 @@ export function buildValidationEvidence(project: StudioProject, run: ValidationR
     '',
     `- Project: ${project.manifest.name}`,
     `- Schema version: ${project.manifest.schemaVersion}`,
+    `- Project template: ${run.projectTemplate ?? 'custom'}`,
+    `- Runtime mode: ${run.runtimeMode ?? 'studio'}`,
+    `- Hardware status: ${run.hardwareStatus ?? 'skipped'}`,
     `- Generated at: ${new Date(generatedAt).toISOString()}`,
     `- Validation run: ${run.id}`,
     `- Result: ${errors ? 'FAILED' : 'PASSED'}`,
@@ -64,6 +67,10 @@ export function buildValidationEvidence(project: StudioProject, run: ValidationR
   lines.push('', `## Evidence Notes`, '');
   lines.push(`- Visual checks: ${run.visualChecks.length}`);
   lines.push(`- Acceptance tests: ${run.acceptanceTests.length}`);
+  if (run.part11Scope?.length) lines.push(`- Part 11 runtime scope: ${run.part11Scope.join(', ')}`);
+  if (run.annex11Scope?.length) lines.push(`- Annex 11 evidence scope: ${run.annex11Scope.join(', ')}`);
+  lines.push(`- ALCOA+ mapping: attributable, legible, contemporaneous, original/true copy, accurate, complete, consistent, enduring, available.`);
+  lines.push(`- Product claim: Oryx supports validated use; legal compliance depends on site SOPs, training, predicate-rule assessment, and executed validation.`);
   lines.push(`- Evidence file is a human-readable copy; the .oryx project remains the source electronic project record.`);
 
   return `${lines.join('\n')}\n`;

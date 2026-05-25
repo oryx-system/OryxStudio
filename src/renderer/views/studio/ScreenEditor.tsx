@@ -5,6 +5,8 @@ import {
   BringToFront,
   Copy,
   Crosshair,
+  FlipHorizontal,
+  FlipVertical,
   Fullscreen,
   Group,
   Home,
@@ -25,8 +27,9 @@ import {
   ZoomIn,
   ZoomOut
 } from 'lucide-react';
-import type { HmiElement, HmiScreen, StudioTag, TagBindingTarget, TagDropSuggestion } from '../../../shared/types';
+import type { HmiElement, HmiScreen, StudioTag, StyleClipboard, TagBindingTarget, TagDropSuggestion } from '../../../shared/types';
 import { animationPresets, applyAnimationPreset, applyBulkPropertyPatch, nudgeElement } from '../../../shared/authoring';
+import { isCaptionVisibleByDefault } from '../../../shared/hmiDisplay';
 import {
   alignRects,
   boundsOfRects,
@@ -50,6 +53,8 @@ const selectionCommandIds = new Set<StudioCommandId>([
   'edit.cut',
   'edit.copy',
   'edit.duplicate',
+  'edit.copyStyle',
+  'edit.pasteStyle',
   'object.delete',
   'object.ungroup',
   'object.bringFront',
@@ -58,6 +63,11 @@ const selectionCommandIds = new Set<StudioCommandId>([
   'object.unlock',
   'object.show',
   'object.hide',
+  'object.sameWidth',
+  'object.sameHeight',
+  'object.rotate90',
+  'object.flipHorizontal',
+  'object.flipVertical',
   'align.left',
   'align.centerX',
   'align.right',
@@ -113,15 +123,18 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
   const suggestObjects = useStudioStore((state) => state.suggestObjects);
   const pushFeedback = useStudioStore((state) => state.pushFeedback);
   const [clipboard, setClipboard] = React.useState<HmiElement[]>([]);
+  const [styleClipboard, setStyleClipboard] = React.useState<StyleClipboard>();
   const [selectedIds, setSelectedIds] = React.useState<string[]>(selectedElementId ? [selectedElementId] : []);
   const [zoom, setZoom] = React.useState(100);
   const [snapGrid, setSnapGrid] = React.useState(16);
   const [showMasterOverlay, setShowMasterOverlay] = React.useState(false);
+  const [showAuthoringBadges, setShowAuthoringBadges] = React.useState(false);
   const [contextMenu, setContextMenu] = React.useState<ContextMenuState>();
   const [tagSuggestion, setTagSuggestion] = React.useState<TagSuggestionState>();
   const [bindingChoice, setBindingChoice] = React.useState<BindingChoiceState>();
   const [bulkPrefix, setBulkPrefix] = React.useState('');
   const [bulkPreset, setBulkPreset] = React.useState('pump-run');
+  const [commandNotice, setCommandNotice] = React.useState<{ seq: number; message: string }>({ seq: 0, message: '준비' });
   const undoStack = React.useRef<HmiScreen[]>([]);
   const redoStack = React.useRef<HmiScreen[]>([]);
   const canvasEditStart = React.useRef<HmiScreen | undefined>(undefined);
@@ -245,6 +258,7 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
       width: rect.width,
       height: rect.height,
       label: imageResource?.name ?? template.label,
+      showCaption: isCaptionVisibleByDefault(template.kind),
       resourceId: imageResource?.id,
       resourcePath: imageResource?.path,
       tagName: unboundKinds.includes(template.kind) ? undefined : tag,
@@ -300,6 +314,7 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
       kind: template.kind,
       ...rect,
       label: tag.name,
+      showCaption: isCaptionVisibleByDefault(template.kind),
       ...bindTagToElement({ kind: template.kind }, tag.name)
     };
     commit({ ...screen, elements: [...screen.elements, element] });
@@ -357,7 +372,10 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
         event.preventDefault();
         redo();
       }
-      if (event.ctrlKey && event.key.toLowerCase() === 'c') {
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'c') {
+        event.preventDefault();
+        copyStyle();
+      } else if (event.ctrlKey && event.key.toLowerCase() === 'c') {
         event.preventDefault();
         copySelected();
       }
@@ -365,7 +383,10 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
         event.preventDefault();
         cutSelected();
       }
-      if (event.ctrlKey && event.key.toLowerCase() === 'v') {
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'v') {
+        event.preventDefault();
+        pasteStyle();
+      } else if (event.ctrlKey && event.key.toLowerCase() === 'v') {
         event.preventDefault();
         paste();
       }
@@ -444,7 +465,53 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
   }
 
   function copySelected() {
-    if (selectedElements.length > 0) setClipboard(selectedElements.map((element) => ({ ...element })));
+    if (selectedElements.length === 0) return;
+    setClipboard(selectedElements.map((element) => ({ ...element })));
+    pushFeedback({ severity: 'success', source: '화면 편집기', message: `${selectedElements.length}개 오브젝트를 복사했습니다.`, commandId: 'edit.copy' });
+  }
+
+  function copyStyle() {
+    const source = selectedElements[0];
+    if (!source) return;
+    setStyleClipboard({
+      color: source.color,
+      rotation: source.rotation,
+      flipX: source.flipX,
+      flipY: source.flipY,
+      width: source.width,
+      height: source.height,
+      bindings: source.bindings ? structuredClone(source.bindings) : undefined,
+      rules: source.rules ? structuredClone(source.rules) : undefined
+    });
+    pushFeedback({ severity: 'success', source: '화면 편집기', message: '선택 오브젝트 스타일을 복사했습니다.', commandId: 'edit.copyStyle' });
+  }
+
+  function pasteStyle() {
+    if (!styleClipboard || selectedElements.length === 0) return;
+    const ids = new Set(unlockedSelection.map((element) => element.id));
+    if (ids.size === 0) {
+      pushFeedback({ severity: 'warning', source: '화면 편집기', message: '잠긴 오브젝트에는 스타일을 적용할 수 없습니다.', commandId: 'edit.pasteStyle' });
+      return;
+    }
+    commit({
+      ...activeScreen,
+      elements: activeScreen.elements.map((element) =>
+        ids.has(element.id)
+          ? {
+              ...element,
+              color: styleClipboard.color ?? element.color,
+              rotation: styleClipboard.rotation ?? element.rotation,
+              flipX: styleClipboard.flipX ?? element.flipX,
+              flipY: styleClipboard.flipY ?? element.flipY,
+              width: styleClipboard.width ?? element.width,
+              height: styleClipboard.height ?? element.height,
+              bindings: styleClipboard.bindings ? structuredClone(styleClipboard.bindings) : element.bindings,
+              rules: styleClipboard.rules ? structuredClone(styleClipboard.rules) : element.rules
+            }
+          : element
+      )
+    });
+    pushFeedback({ severity: 'success', source: '화면 편집기', message: `${ids.size}개 오브젝트에 스타일을 적용했습니다.`, commandId: 'edit.pasteStyle' });
   }
 
   function paste(point?: { x: number; y: number }) {
@@ -513,11 +580,15 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
   function updateSelected(patch: Partial<HmiElement>, allowLocked = false) {
     if (selectedElements.length === 0) return;
     const targetIds = new Set(selectedElements.filter((element) => allowLocked || !element.locked).map((element) => element.id));
-    if (targetIds.size === 0) return;
+    if (targetIds.size === 0) {
+      pushFeedback({ severity: 'warning', source: '화면 편집기', message: '잠긴 오브젝트는 편집할 수 없습니다.' });
+      return;
+    }
     commit({
       ...activeScreen,
       elements: activeScreen.elements.map((element) => (targetIds.has(element.id) ? { ...element, ...patch } : element))
     });
+    pushFeedback({ severity: 'success', source: '화면 편집기', message: `${targetIds.size}개 오브젝트 속성을 변경했습니다.` });
   }
 
   function applyBulkPatch(patch: Parameters<typeof applyBulkPropertyPatch>[2]) {
@@ -538,6 +609,46 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
           ? applyAnimationPreset(element, bulkPreset, element.bindings?.stateTag ?? element.bindings?.valueTag ?? element.tagName)
           : element
       )
+    });
+  }
+
+  function matchPrimarySize(axis: 'width' | 'height') {
+    const primary = selectedElements.find((element) => element.id === selectedElementId) ?? selectedElements[0];
+    if (!primary || selectedElements.length < 2) return;
+    const ids = new Set(unlockedSelection.filter((element) => element.id !== primary.id).map((element) => element.id));
+    if (ids.size === 0) return;
+    commit({
+      ...activeScreen,
+      elements: activeScreen.elements.map((element) => (ids.has(element.id) ? { ...element, [axis]: primary[axis] } : element))
+    });
+  }
+
+  function rotateSelection90() {
+    if (unlockedSelection.length === 0) return;
+    const ids = new Set(unlockedSelection.map((element) => element.id));
+    commit({
+      ...activeScreen,
+      elements: activeScreen.elements.map((element) => (ids.has(element.id) ? { ...element, rotation: ((element.rotation ?? 0) + 90) % 360 } : element))
+    });
+  }
+
+  function flipSelection(axis: 'horizontal' | 'vertical') {
+    if (unlockedSelection.length === 0) return;
+    const ids = new Set(unlockedSelection.map((element) => element.id));
+    commit({
+      ...activeScreen,
+      elements: activeScreen.elements.map((element) => {
+        if (!ids.has(element.id)) return element;
+        return axis === 'horizontal'
+          ? { ...element, flipX: !element.flipX }
+          : { ...element, flipY: !element.flipY };
+      })
+    });
+    pushFeedback({
+      severity: 'success',
+      source: '화면 편집기',
+      message: axis === 'horizontal' ? '선택 오브젝트를 좌우로 뒤집었습니다.' : '선택 오브젝트를 상하로 뒤집었습니다.',
+      commandId: axis === 'horizontal' ? 'object.flipHorizontal' : 'object.flipVertical'
     });
   }
 
@@ -564,10 +675,14 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
 
   function reorderSelected(direction: 'front' | 'back') {
     const targetIds = new Set(unlockedSelection.map((element) => element.id));
-    if (targetIds.size === 0) return;
+    if (targetIds.size === 0) {
+      pushFeedback({ severity: 'warning', source: '화면 편집기', message: '잠긴 오브젝트는 순서를 변경할 수 없습니다.' });
+      return;
+    }
     const moving = activeScreen.elements.filter((element) => targetIds.has(element.id));
     const rest = activeScreen.elements.filter((element) => !targetIds.has(element.id));
     commit({ ...activeScreen, elements: direction === 'front' ? [...rest, ...moving] : [...moving, ...rest] });
+    pushFeedback({ severity: 'success', source: '화면 편집기', message: direction === 'front' ? '선택 오브젝트를 앞으로 가져왔습니다.' : '선택 오브젝트를 뒤로 보냈습니다.' });
   }
 
   function groupSelection() {
@@ -708,6 +823,7 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
       kind: suggestion.kind,
       ...rect,
       label: suggestion.tagNames.length === 1 ? `${suggestion.label} (${suggestion.tagNames[0]})` : suggestion.label,
+      showCaption: isCaptionVisibleByDefault(suggestion.kind),
       tagName: suggestion.bindings.stateTag ?? suggestion.bindings.valueTag ?? suggestion.bindings.writeTag ?? suggestion.tagNames[0],
       bindings: suggestion.bindings,
       rules: []
@@ -754,16 +870,20 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
 
   function executeEditorCommand(id: StudioCommandId) {
     let handled = true;
+    const report = (message: string) => setCommandNotice((current) => ({ seq: current.seq + 1, message }));
     if (selectionCommandIds.has(id) && selectedElements.length === 0) {
       pushFeedback({ severity: 'warning', source: '화면 편집기', message: '먼저 오브젝트를 선택해야 합니다.', commandId: id });
+      report('오브젝트 선택 필요');
       return;
     }
     if (multiSelectionCommandIds.has(id) && selectedElements.length < 2) {
       pushFeedback({ severity: 'warning', source: '화면 편집기', message: '이 명령은 두 개 이상의 오브젝트 선택이 필요합니다.', commandId: id });
+      report('다중 선택 필요');
       return;
     }
     if (distributionCommandIds.has(id) && selectedElements.length < 3) {
       pushFeedback({ severity: 'warning', source: '화면 편집기', message: '간격 분포에는 세 개 이상의 오브젝트 선택이 필요합니다.', commandId: id });
+      report('간격 분포에는 3개 이상 필요');
       return;
     }
     switch (id) {
@@ -784,6 +904,12 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
         break;
       case 'edit.duplicate':
         duplicateSelected();
+        break;
+      case 'edit.copyStyle':
+        copyStyle();
+        break;
+      case 'edit.pasteStyle':
+        pasteStyle();
         break;
       case 'object.delete':
         deleteSelected();
@@ -812,6 +938,21 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
       case 'object.hide':
         updateSelected({ hidden: true }, true);
         break;
+      case 'object.sameWidth':
+        matchPrimarySize('width');
+        break;
+      case 'object.sameHeight':
+        matchPrimarySize('height');
+        break;
+      case 'object.rotate90':
+        rotateSelection90();
+        break;
+      case 'object.flipHorizontal':
+        flipSelection('horizontal');
+        break;
+      case 'object.flipVertical':
+        flipSelection('vertical');
+        break;
       case 'align.left':
         alignSelection('left');
         break;
@@ -839,10 +980,12 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
       case 'grid.toggle':
         setSnapGrid((value) => (value > 1 ? 1 : 16));
         pushFeedback({ severity: 'info', source: '화면 편집기', message: snapGrid > 1 ? '스냅 그리드를 껐습니다.' : '스냅 그리드를 16px로 켰습니다.', commandId: id });
+        report(snapGrid > 1 ? '스냅 그리드 끔' : '스냅 그리드 16px');
         break;
       case 'view.fit':
         fitToViewport();
         pushFeedback({ severity: 'info', source: '화면 편집기', message: '캔버스를 화면에 맞췄습니다.', commandId: id });
+        report('화면 맞춤');
         break;
       default:
         handled = false;
@@ -850,6 +993,7 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
     }
     if (handled && id !== 'grid.toggle' && id !== 'view.fit') {
       pushFeedback({ severity: 'info', source: '화면 편집기', message: '편집 명령을 실행했습니다.', commandId: id });
+      report(editorCommandNotice(id));
     }
   }
 
@@ -890,7 +1034,10 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
     <section className="screen-workbench canvas-with-list">
       <div className="canvas-column" ref={canvasColumnRef}>
         <div className="screen-tabs-inline" role="tablist" aria-label="열린 화면">
-          <button className="home-tab" title="시작 페이지" onClick={() => openTab({ id: 'screen-screen-main', title: 'Main Process', kind: 'screen', resourceId: 'screen-main' })}>
+          <button className="home-tab" title="시작 페이지" onClick={() => {
+            const firstScreen = project?.screens[0];
+            if (firstScreen) openTab({ id: `screen-${firstScreen.id}`, title: firstScreen.name, kind: 'screen', resourceId: firstScreen.id });
+          }}>
             <Home size={14} />
             시작 페이지
           </button>
@@ -905,11 +1052,14 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
           <ToolButton label="선택" active icon={<MousePointer2 size={15} />} />
           <ToolButton label="이동" icon={<Move size={15} />} />
           <ToolButton label="가이드" icon={<Crosshair size={15} />} />
+          <button className={showAuthoringBadges ? 'active' : ''} title="오브젝트명/태그명 보조표시 - Alt를 누르면 임시 표시" onClick={() => setShowAuthoringBadges((value) => !value)}>보조표시</button>
           <span className="toolbar-separator" />
           <button title="실행 취소 Ctrl+Z" onClick={() => executeEditorCommand('edit.undo')}><Undo2 size={15} /></button>
           <button title="다시 실행 Ctrl+Y" onClick={() => executeEditorCommand('edit.redo')}><Redo2 size={15} /></button>
           <button title="복사 Ctrl+C" disabled={selectedElements.length === 0} onClick={() => executeEditorCommand('edit.copy')}><Copy size={15} /></button>
           <button title="복제 Ctrl+D" disabled={selectedElements.length === 0} onClick={() => executeEditorCommand('edit.duplicate')}><Copy size={15} /><span>복제</span></button>
+          <button title="스타일 복사 Ctrl+Shift+C" disabled={selectedElements.length === 0} onClick={() => executeEditorCommand('edit.copyStyle')}>스타일</button>
+          <button title="스타일 붙여넣기 Ctrl+Shift+V" disabled={selectedElements.length === 0 || !styleClipboard} onClick={() => executeEditorCommand('edit.pasteStyle')}>적용</button>
           <button title="삭제 Delete" disabled={selectedElements.length === 0} onClick={() => executeEditorCommand('object.delete')}><Trash2 size={15} /></button>
           <span className="toolbar-separator" />
           <button title="왼쪽 정렬" disabled={selectedElements.length < 2} onClick={() => executeEditorCommand('align.left')}>L</button>
@@ -924,6 +1074,11 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
           <button title="뒤로 보내기" disabled={selectedElements.length === 0} onClick={() => executeEditorCommand('object.sendBack')}><SendToBack size={15} /></button>
           <button title="그룹 Ctrl+G" disabled={selectedElements.length < 2} onClick={() => executeEditorCommand('object.group')}><Group size={15} /><span>그룹</span></button>
           <button title="그룹 해제 Ctrl+Shift+G" disabled={selectedElements.length === 0} onClick={() => executeEditorCommand('object.ungroup')}><Ungroup size={15} /></button>
+          <button title="같은 폭" disabled={selectedElements.length < 2} onClick={() => executeEditorCommand('object.sameWidth')}>폭=</button>
+          <button title="같은 높이" disabled={selectedElements.length < 2} onClick={() => executeEditorCommand('object.sameHeight')}>높이=</button>
+          <button title="90도 회전" disabled={selectedElements.length === 0} onClick={() => executeEditorCommand('object.rotate90')}>90°</button>
+          <button title="좌우 뒤집기" disabled={selectedElements.length === 0} onClick={() => executeEditorCommand('object.flipHorizontal')}><FlipHorizontal size={15} /></button>
+          <button title="상하 뒤집기" disabled={selectedElements.length === 0} onClick={() => executeEditorCommand('object.flipVertical')}><FlipVertical size={15} /></button>
           <button title="잠금/해제" disabled={selectedElements.length === 0} onClick={() => executeEditorCommand('object.lock')}><Lock size={15} /></button>
           <button title="보이기/숨기기" disabled={selectedElements.length === 0} onClick={() => executeEditorCommand('object.hide')}>보기</button>
           <span className="toolbar-separator" />
@@ -952,6 +1107,7 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
           <em>{screen.width} x {screen.height}</em>
           <em>{screen.elements.length}개 오브젝트</em>
           {selectedSummary && <span className="selected-chip">{selectedSummary}</span>}
+          <span className="editor-command-notice" aria-live="polite">명령 {commandNotice.seq}: {commandNotice.message}</span>
         </div>
 
         {selectedElements.length > 1 && (
@@ -992,6 +1148,7 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
             onDropTag={dropTag}
             zoom={zoom / 100}
             snapGrid={snapGrid}
+            showAuthoringBadges={showAuthoringBadges}
           />
         </div>
 
@@ -1000,16 +1157,21 @@ export function ScreenEditor({ screenId }: { screenId: string }) {
             state={contextMenu}
             hasSelection={selectedElements.length > 0}
             hasClipboard={clipboard.length > 0}
+            hasStyleClipboard={Boolean(styleClipboard)}
             multiSelection={selectedElements.length > 1}
             onClose={() => setContextMenu(undefined)}
             onCopy={copySelected}
             onPaste={() => paste(contextMenu.canvasPoint)}
+            onCopyStyle={copyStyle}
+            onPasteStyle={pasteStyle}
             onDuplicate={duplicateSelected}
             onDelete={deleteSelected}
             onGroup={groupSelection}
             onUngroup={ungroupSelection}
             onFront={() => reorderSelected('front')}
             onBack={() => reorderSelected('back')}
+            onFlipHorizontal={() => flipSelection('horizontal')}
+            onFlipVertical={() => flipSelection('vertical')}
             onLock={toggleLockSelection}
             onHide={toggleHideSelection}
             onBind={() => {
@@ -1147,16 +1309,21 @@ function ContextMenu({
   state,
   hasSelection,
   hasClipboard,
+  hasStyleClipboard,
   multiSelection,
   onClose,
   onCopy,
   onPaste,
+  onCopyStyle,
+  onPasteStyle,
   onDuplicate,
   onDelete,
   onGroup,
   onUngroup,
   onFront,
   onBack,
+  onFlipHorizontal,
+  onFlipVertical,
   onLock,
   onHide,
   onBind,
@@ -1165,16 +1332,21 @@ function ContextMenu({
   state: ContextMenuState;
   hasSelection: boolean;
   hasClipboard: boolean;
+  hasStyleClipboard: boolean;
   multiSelection: boolean;
   onClose: () => void;
   onCopy: () => void;
   onPaste: () => void;
+  onCopyStyle: () => void;
+  onPasteStyle: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
   onGroup: () => void;
   onUngroup: () => void;
   onFront: () => void;
   onBack: () => void;
+  onFlipHorizontal: () => void;
+  onFlipVertical: () => void;
   onLock: () => void;
   onHide: () => void;
   onBind: () => void;
@@ -1196,6 +1368,8 @@ function ContextMenu({
     <div className="editor-context-menu" style={{ left: state.x, top: state.y }} onClick={(event) => event.stopPropagation()}>
       <button disabled={!hasSelection} onClick={run(onCopy)}>복사</button>
       <button disabled={!hasClipboard} onClick={run(onPaste)}>붙여넣기</button>
+      <button disabled={!hasSelection} onClick={run(onCopyStyle)}>스타일 복사</button>
+      <button disabled={!hasSelection || !hasStyleClipboard} onClick={run(onPasteStyle)}>스타일 붙여넣기</button>
       <button disabled={!hasSelection} onClick={run(onDuplicate)}>복제</button>
       <button disabled={!hasSelection} onClick={run(onDelete)}>삭제</button>
       <span />
@@ -1203,6 +1377,8 @@ function ContextMenu({
       <button disabled={!hasSelection} onClick={run(onUngroup)}>그룹 해제</button>
       <button disabled={!hasSelection} onClick={run(onFront)}>앞으로</button>
       <button disabled={!hasSelection} onClick={run(onBack)}>뒤로</button>
+      <button disabled={!hasSelection} onClick={run(onFlipHorizontal)}>좌우 뒤집기</button>
+      <button disabled={!hasSelection} onClick={run(onFlipVertical)}>상하 뒤집기</button>
       <span />
       <button disabled={!hasSelection} onClick={run(onLock)}>잠금/해제</button>
       <button disabled={!hasSelection} onClick={run(onHide)}>숨김/보기</button>
@@ -1319,4 +1495,40 @@ function ObjectListPanel({
       </div>
     </aside>
   );
+}
+
+function editorCommandNotice(id: StudioCommandId): string {
+  const notices: Partial<Record<StudioCommandId, string>> = {
+    'edit.undo': '실행 취소',
+    'edit.redo': '다시 실행',
+    'edit.cut': '잘라내기',
+    'edit.copy': '복사',
+    'edit.paste': '붙여넣기',
+    'edit.duplicate': '복제',
+    'edit.copyStyle': '스타일 복사',
+    'edit.pasteStyle': '스타일 적용',
+    'object.delete': '삭제',
+    'object.group': '그룹',
+    'object.ungroup': '그룹 해제',
+    'object.bringFront': '앞으로 가져오기',
+    'object.sendBack': '뒤로 보내기',
+    'object.lock': '잠금',
+    'object.unlock': '잠금 해제',
+    'object.show': '보이기',
+    'object.hide': '숨기기',
+    'object.sameWidth': '같은 폭',
+    'object.sameHeight': '같은 높이',
+    'object.rotate90': '90도 회전',
+    'object.flipHorizontal': '좌우 뒤집기',
+    'object.flipVertical': '상하 뒤집기',
+    'align.left': '왼쪽 정렬',
+    'align.centerX': '가로 가운데 정렬',
+    'align.right': '오른쪽 정렬',
+    'align.top': '위쪽 정렬',
+    'align.centerY': '세로 가운데 정렬',
+    'align.bottom': '아래쪽 정렬',
+    'distribute.horizontal': '가로 간격 균등',
+    'distribute.vertical': '세로 간격 균등'
+  };
+  return notices[id] ?? '편집 명령 실행';
 }

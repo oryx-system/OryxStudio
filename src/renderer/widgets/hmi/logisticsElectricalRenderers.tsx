@@ -1,5 +1,6 @@
 ﻿import { Arc, Circle, Ellipse, Line, Rect, Text } from 'react-konva';
 import type { HmiElement } from '../../../shared/types';
+import { CaptionText } from './caption';
 
 export function renderLogisticsElectricalElement(element: HmiElement, active: boolean, numeric: number) {
   if (element.kind === 'conveyor') return <Conveyor element={element} active={active} />;
@@ -13,7 +14,7 @@ export function renderLogisticsElectricalElement(element: HmiElement, active: bo
 function Conveyor({ element, active }: { element: HmiElement; active: boolean }) {
   return (
     <>
-      <Text text={element.label} fill="#f5f8fb" y={0} width={element.width} align="center" fontSize={14} fontStyle="bold" />
+      <CaptionText element={element} fill="#f5f8fb" y={0} width={element.width} align="center" fontSize={14} fontStyle="bold" ellipsis />
       <Line points={[element.width * 0.06, element.height * 0.54, element.width * 0.94, element.height * 0.54]} stroke="#8f9da5" strokeWidth={element.height * 0.22} lineCap="round" />
       <Line points={[element.width * 0.08, element.height * 0.48, element.width * 0.92, element.height * 0.48]} stroke="#d4dbde" strokeWidth={3} opacity={0.62} />
       {Array.from({ length: 8 }).map((_, index) => (
@@ -29,7 +30,7 @@ function RobotArm({ element, active }: { element: HmiElement; active: boolean })
   const accent = active ? '#74e4ec' : '#8a98a0';
   return (
     <>
-      <Text text={element.label} fill="#f5f8fb" y={0} width={element.width} align="center" fontSize={14} fontStyle="bold" />
+      <CaptionText element={element} fill="#f5f8fb" y={0} width={element.width} align="center" fontSize={14} fontStyle="bold" ellipsis />
       <Ellipse x={element.width * 0.35} y={element.height * 0.82} radiusX={element.width * 0.24} radiusY={element.height * 0.06} fill="#65737b" stroke="#c0cbd0" strokeWidth={2} />
       <Circle x={element.width * 0.35} y={element.height * 0.68} radius={element.height * 0.095} fill="#4f5e66" stroke="#c0cbd0" strokeWidth={2} />
       <Line points={[element.width * 0.35, element.height * 0.65, element.width * 0.48, element.height * 0.42]} stroke="#8f9da5" strokeWidth={element.height * 0.12} lineCap="round" />
@@ -45,7 +46,7 @@ function RobotArm({ element, active }: { element: HmiElement; active: boolean })
 function ElectricalCabinet({ element, active, rack }: { element: HmiElement; active: boolean; rack: boolean }) {
   return (
     <>
-      <Text text={element.label} fill="#f5f8fb" y={0} width={element.width} align="center" fontSize={14} fontStyle="bold" />
+      <CaptionText element={element} fill="#f5f8fb" y={0} width={element.width} align="center" fontSize={14} fontStyle="bold" ellipsis />
       <Rect x={element.width * 0.14} y={element.height * 0.14} width={element.width * 0.72} height={element.height * 0.74} fill="#1d2c36" stroke="#536673" strokeWidth={2.2} cornerRadius={8} shadowColor="#000" shadowOpacity={0.35} shadowBlur={12} />
       <Rect x={element.width * 0.19} y={element.height * 0.2} width={element.width * 0.62} height={element.height * 0.62} fillLinearGradientStartPoint={{ x: 0, y: 0 }} fillLinearGradientEndPoint={{ x: element.width * 0.62, y: 0 }} fillLinearGradientColorStops={[0, '#2b3a43', 0.55, '#3f4f58', 1, '#1c2932']} stroke="#6b7c86" cornerRadius={4} />
       {Array.from({ length: rack ? 5 : 3 }).map((_, index) => (
@@ -59,7 +60,7 @@ function ElectricalCabinet({ element, active, rack }: { element: HmiElement; act
 function SensorUnit({ element, active }: { element: HmiElement; active: boolean }) {
   return (
     <>
-      <Text text={element.label} fill="#f5f8fb" y={0} width={element.width} align="center" fontSize={13} fontStyle="bold" />
+      <CaptionText element={element} fill="#f5f8fb" y={0} width={element.width} align="center" fontSize={13} fontStyle="bold" ellipsis />
       <Line points={[element.width / 2, element.height * 0.16, element.width / 2, element.height * 0.52]} stroke="#aebbc0" strokeWidth={5} />
       <Circle x={element.width / 2} y={element.height * 0.62} radius={element.height * 0.18} fill={active ? '#69d391' : '#3f4f58'} stroke="#d0d7da" strokeWidth={2.2} shadowColor={active ? '#69d391' : '#000'} shadowBlur={active ? 14 : 6} />
       <Text text="PV" fill="#f5f8fb" y={element.height * 0.57} width={element.width} align="center" fontSize={14} fontStyle="bold" />
@@ -70,7 +71,7 @@ function SensorUnit({ element, active }: { element: HmiElement; active: boolean 
 function ActuatorUnit({ element, active }: { element: HmiElement; active: boolean }) {
   return (
     <>
-      <Text text={element.label} fill="#f5f8fb" y={0} width={element.width} align="center" fontSize={13} fontStyle="bold" />
+      <CaptionText element={element} fill="#f5f8fb" y={0} width={element.width} align="center" fontSize={13} fontStyle="bold" ellipsis />
       <Rect x={element.width * 0.08} y={element.height * 0.42} width={element.width * 0.64} height={element.height * 0.25} fillLinearGradientStartPoint={{ x: 0, y: 0 }} fillLinearGradientEndPoint={{ x: element.width * 0.64, y: 0 }} fillLinearGradientColorStops={[0, '#35434b', 0.22, '#d4dbde', 0.56, '#6c7b83', 1, '#303d45']} stroke="#b9c6ca" strokeWidth={2} cornerRadius={12} />
       <Line points={[element.width * 0.7, element.height * 0.545, element.width * 0.96, element.height * 0.545]} stroke={active ? '#69d391' : '#8f9da5'} strokeWidth={8} lineCap="round" />
       <Circle x={element.width * 0.2} y={element.height * 0.545} radius={element.height * 0.08} fill={active ? '#69d391' : '#586872'} />
@@ -81,7 +82,7 @@ function ActuatorUnit({ element, active }: { element: HmiElement; active: boolea
 function FlowMeter({ element, active, numeric }: { element: HmiElement; active: boolean; numeric: number }) {
   return (
     <>
-      <Text text={element.label} fill="#f5f8fb" y={0} width={element.width} align="center" fontSize={13} fontStyle="bold" />
+      <CaptionText element={element} fill="#f5f8fb" y={0} width={element.width} align="center" fontSize={13} fontStyle="bold" ellipsis />
       <Line points={[0, element.height * 0.58, element.width, element.height * 0.58]} stroke="#aebbc0" strokeWidth={10} lineCap="round" />
       <Circle x={element.width / 2} y={element.height * 0.58} radius={element.height * 0.22} fill="#1d2c36" stroke="#d0d7da" strokeWidth={2.2} />
       <Arc x={element.width / 2} y={element.height * 0.58} innerRadius={element.height * 0.14} outerRadius={element.height * 0.17} angle={Math.min(270, Math.max(20, numeric * 2))} rotation={135} fill={active ? '#74e4ec' : '#71818a'} />

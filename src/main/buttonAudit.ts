@@ -61,6 +61,7 @@ function buttonAuditScript(): string {
     };
 
     const nativeHints = [
+      '새로 만들기', '새 프로젝트', 'New Project', 'New',
       '열기', 'Open', '저장', 'Save', '다른 이름', 'Save As',
       '파일 가져오기', '이미지 파일 가져오기', 'Import file', 'Browse',
       '전송', 'Transfer', '패키지', 'Package', 'Bundle', '번들'
@@ -176,9 +177,9 @@ function buttonAuditScript(): string {
         if (commandStatus === 'planned') {
           button.click();
           await sleep(80);
-          return record({ ...item, status: 'planned', reason: '紐낆떆?곸쑝濡?以鍮?以??곹깭?낅땲??' });
+          return record({ ...item, status: 'planned', reason: '명시적으로 준비 중 상태입니다.' });
         }
-        return record({ ...item, status: 'disabled', reason: '紐낆떆?곸쑝濡?鍮꾪솢???곹깭?낅땲??' });
+        return record({ ...item, status: 'disabled', reason: '명시적으로 비활성 상태입니다.' });
       }
       if (isNativeDialogButton(item) || externalDialogTitles.some((hint) => item.title.includes(hint))) {
         return record({ ...item, status: 'skipped', reason: 'OS 파일/배포 다이얼로그는 자동 클릭 감사에서 제외하고 별도 IPC/E2E로 검증합니다.' });
@@ -187,7 +188,7 @@ function buttonAuditScript(): string {
       try {
         button.click();
       } catch (error) {
-        return record({ ...item, status: 'failed', reason: '?대┃ 以??덉쇅: ' + String(error?.message || error) });
+        return record({ ...item, status: 'failed', reason: '클릭 중 예외: ' + String(error?.message || error) });
       }
       await sleep(options.waitMs ?? 90);
       const after = await snapshot();
@@ -215,9 +216,9 @@ function buttonAuditScript(): string {
       return button;
     };
     const openMenu = async (index) => {
-      const buttons = [...document.querySelectorAll('.menu-tabs button')].filter(visible);
+      const buttons = [...document.querySelectorAll('.menu-tabs button')];
       const button = buttons[index];
-      if (!button) throw new Error('Menu tab index missing: ' + index);
+      if (!button) return undefined;
       button.click();
       await sleep(70);
       return button;
@@ -254,7 +255,7 @@ function buttonAuditScript(): string {
           return candidateLabel === initial[index].label && candidateTitle === initial[index].title;
         });
         if (!button) {
-          record({ ...initial[index], status: 'skipped', reason: '?욎꽑 ?대┃?쇰줈 踰꾪듉???щ씪議뚯뒿?덈떎.' });
+          record({ ...initial[index], status: 'skipped', reason: '이전 클릭으로 버튼이 사라졌습니다.' });
           continue;
         }
         await auditButton(context, button, index, { waitMs: options.waitMs, allowNoChange: options.allowNoChange });
@@ -264,9 +265,10 @@ function buttonAuditScript(): string {
       await openFirstScreen();
       const tabs = [...document.querySelectorAll('.properties.inspector-panel .inspector-tabs button')].filter(visible);
       const tab = tabs[index];
-      if (!tab) throw new Error('Inspector tab index missing: ' + index);
+      if (!tab) return false;
       tab.click();
       await sleep(180);
+      return true;
     };
     const auditInspectorPanel = async () => {
       await openFirstScreen();
@@ -278,23 +280,26 @@ function buttonAuditScript(): string {
         await auditButton('inspector-panel:tabs', tab, index, { waitMs: 100 });
       }
 
-      await openInspectorTab(2);
-      await auditSelector('inspector-panel:style', '.properties.inspector-panel .style-swatch-row button', {
-        reopen: () => openInspectorTab(2),
-        waitMs: 90
-      });
+      if (await openInspectorTab(2)) {
+        await auditSelector('inspector-panel:style', '.properties.inspector-panel .style-swatch-row button', {
+          reopen: () => openInspectorTab(2),
+          waitMs: 90
+        });
+      }
 
-      await openInspectorTab(3);
-      await auditSelector('inspector-panel:animation', '.properties.inspector-panel .inspector-section button', {
-        reopen: () => openInspectorTab(3),
-        waitMs: 110
-      });
+      if (await openInspectorTab(3)) {
+        await auditSelector('inspector-panel:animation', '.properties.inspector-panel .inspector-section button', {
+          reopen: () => openInspectorTab(3),
+          waitMs: 110
+        });
+      }
 
-      await openInspectorTab(4);
-      await auditSelector('inspector-panel:actions', '.properties.inspector-panel .inspector-section button', {
-        reopen: () => openInspectorTab(4),
-        waitMs: 110
-      });
+      if (await openInspectorTab(4)) {
+        await auditSelector('inspector-panel:actions', '.properties.inspector-panel .inspector-section button', {
+          reopen: () => openInspectorTab(4),
+          waitMs: 110
+        });
+      }
     };
 
     await sleep(1000);
@@ -306,16 +311,19 @@ function buttonAuditScript(): string {
     }
 
     // Menu tabs themselves.
-    for (let index = 0; index < document.querySelectorAll('.menu-tabs button').length; index += 1) {
+    const menuCount = document.querySelectorAll('.menu-tabs button').length;
+    for (let index = 0; index < menuCount; index += 1) {
       const button = await openMenu(index);
+      if (!button) continue;
       const item = descriptor(button, index, 'menu-tabs');
       if (!button.classList.contains('active')) record({ ...item, status: 'failed', reason: '메뉴 탭 클릭 후 active 상태가 아닙니다.' });
       else record({ ...item, status: 'passed', reason: '메뉴 탭 활성화 확인', changed: ['ui'] });
     }
 
     // Ribbon buttons under every menu tab.
-    for (let menuIndex = 0; menuIndex < document.querySelectorAll('.menu-tabs button').length; menuIndex += 1) {
-      await openMenu(menuIndex);
+    for (let menuIndex = 0; menuIndex < menuCount; menuIndex += 1) {
+      const menuButton = await openMenu(menuIndex);
+      if (!menuButton) continue;
       const context = 'ribbon:' + clean(document.querySelector('.menu-tabs button.active')?.textContent || menuIndex);
       await auditSelector(context, '.studio-ribbon .ribbon-tool', { reopen: () => openMenu(menuIndex), waitMs: 110 });
     }

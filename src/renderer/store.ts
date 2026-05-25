@@ -120,7 +120,7 @@ interface StudioState {
 const tagBrowserTabTitle = '\uD0DC\uADF8 \uBE0C\uB77C\uC6B0\uC800';
 
 const defaultTabs: EditorTab[] = [
-  { id: 'screen-screen-main', title: 'Main Process', kind: 'screen', resourceId: 'screen-main' },
+  { id: 'screen-screen-pw-overview', title: 'Overview', kind: 'screen', resourceId: 'screen-pw-overview' },
   { id: 'tagBrowser', title: tagBrowserTabTitle, kind: 'tagBrowser' }
 ];
 
@@ -200,8 +200,25 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       window.oryx.auth.current(),
       window.oryx.license.current()
     ]);
-    const firstSelection = project.screens[0]?.elements.find((element) => element.id === 'pump')?.id ?? project.screens[0]?.elements[0]?.id;
-    set({ appMode, project, alarmEvents, previewRunning: status === 'running', runtimeStatus, runtimeHealth, runtimeSession, license, selectedElementId: firstSelection, projectDirty: false });
+    const firstScreen = project.screens[0];
+    const tabs: EditorTab[] = firstScreen
+      ? [{ id: `screen-${firstScreen.id}`, title: firstScreen.name, kind: 'screen', resourceId: firstScreen.id }, { id: 'tagBrowser', title: tagBrowserTabTitle, kind: 'tagBrowser' }]
+      : [{ id: 'tagBrowser', title: tagBrowserTabTitle, kind: 'tagBrowser' }];
+    const firstSelection = firstScreen?.elements.find((element) => ['dist-pump', 'pump', 'pw-tank'].includes(element.id))?.id ?? firstScreen?.elements[0]?.id;
+    set({
+      appMode,
+      project,
+      tabs,
+      activeTabId: tabs[0]?.id ?? 'tagBrowser',
+      alarmEvents,
+      previewRunning: status === 'running',
+      runtimeStatus,
+      runtimeHealth,
+      runtimeSession,
+      license,
+      selectedElementId: firstSelection,
+      projectDirty: false
+    });
     const unsubscribeTags = window.oryx.tags.subscribe((tags) => {
       const project = get().project;
       if (project) set({ project: { ...project, tags } });
@@ -468,7 +485,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const project = get().project;
     if (project) set({ project: { ...project, tags: await window.oryx.tags.list() } });
     await get().refreshPart11();
-  },  refreshAlarms: async () => set({ alarmEvents: await window.oryx.alarms.list() }),
+  },
+  refreshAlarms: async () => {
+    if (get().appMode === 'runtime' && !get().runtimeSession) {
+      set({ alarmEvents: [] });
+      return;
+    }
+    set({ alarmEvents: await window.oryx.alarms.list() });
+  },
   refreshRuntimeHealth: async () => set({ runtimeHealth: await window.oryx.runtime.health(), diagnostics: await window.oryx.runtime.diagnostics() }),
   setLocale: (locale) => {
     localStorage.setItem('oryx-locale', locale);
@@ -483,13 +507,13 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   login: async (username, password) => {
     const session = await window.oryx.auth.login(username, password);
     set({ runtimeSession: session });
-    await get().refreshPart11();
+    if (session) await get().refreshPart11();
+    else set({ auditEvents: [], electronicRecords: [], electronicSignatures: [] });
     return Boolean(session);
   },
   logout: async () => {
     await window.oryx.auth.logout();
-    set({ runtimeSession: undefined });
-    await get().refreshPart11();
+    set({ runtimeSession: undefined, auditEvents: [], electronicRecords: [], electronicSignatures: [] });
   },
   startRuntime: async () => {
     await window.oryx.runtime.start();
@@ -503,17 +527,23 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   createRuntimeBundle: async () => {
     const profileId = get().project?.deploymentProfiles[0]?.id;
     if (!profileId) {
-      get().pushFeedback({ severity: 'warning', source: '?꾩넚', message: '諛고룷 ?꾨줈?꾩씠 ?놁뼱 Runtime 踰덈뱾??留뚮뱾 ???놁뒿?덈떎.', commandId: 'transfer.package' });
+      get().pushFeedback({ severity: 'warning', source: '전송', message: '배포 프로필이 없어 Runtime 번들을 만들 수 없습니다.', commandId: 'transfer.package' });
       return;
     }
     const result = await window.oryx.deploy.createBundle(profileId);
-    get().pushFeedback({ severity: result ? 'success' : 'warning', source: '?꾩넚', message: result ? 'Runtime 踰덈뱾???앹꽦?덉뒿?덈떎.' : 'Runtime 踰덈뱾 ?앹꽦??痍⑥냼?섏뿀?듬땲??', detail: result?.filePath, commandId: 'transfer.package' });
+    get().pushFeedback({ severity: result ? 'success' : 'warning', source: '전송', message: result ? 'Runtime 번들을 생성했습니다.' : 'Runtime 번들 생성을 취소했습니다.', detail: result?.filePath, commandId: 'transfer.package' });
   },
-  refreshPart11: async () => set({
-    auditEvents: await window.oryx.audit.list(),
-    electronicRecords: await window.oryx.records.list(),
-    electronicSignatures: await window.oryx.signatures.list()
-  }),
+  refreshPart11: async () => {
+    if (get().appMode === 'runtime' && !get().runtimeSession) {
+      set({ auditEvents: [], electronicRecords: [], electronicSignatures: [] });
+      return;
+    }
+    set({
+      auditEvents: await window.oryx.audit.list(),
+      electronicRecords: await window.oryx.records.list(),
+      electronicSignatures: await window.oryx.signatures.list()
+    });
+  },
   exportRecords: async () => {
     await window.oryx.records.export('json');
     await get().refreshPart11();

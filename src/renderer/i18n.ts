@@ -309,7 +309,7 @@ export const messages = {
     addEffect: '효과 추가',
     addAction: '동작 추가',
     requiredRole: '필요 역할',
-    requireSignature: '전자서명 요구',
+    requireSignature: '전자서명 필요',
     signatureMeaning: '서명 의미',
     fillColor: '채우기 색상',
     styleHelp: '기본 스타일이 먼저 적용되고, 미리보기/런타임에서는 규칙 효과가 덮어씁니다.',

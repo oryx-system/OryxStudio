@@ -30,4 +30,9 @@ describe('commercial UX command metadata', () => {
 
     expect(mojibake).toEqual([]);
   });
+
+  it('enables concrete flip commands instead of leaving them planned', () => {
+    const flipCommands = studioCommands.filter((command) => command.id === 'object.flipHorizontal' || command.id === 'object.flipVertical');
+    expect(flipCommands.map((command) => command.status)).toEqual(['enabled', 'enabled']);
+  });
 });

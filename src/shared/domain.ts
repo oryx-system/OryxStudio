@@ -2,6 +2,7 @@ import type { AlarmCondition, HmiScreen, StudioProject, StudioTag, TagType, Vali
 import { validateElementRules } from './objectRules';
 import { validateAddress } from './address';
 import { validateScriptCode } from './oryxScript';
+import { bindingRefToTagName, collectDirectAddressBindings, isDirectAddressBinding } from './bindingRefs';
 
 export function evaluateAlarm(value: number, condition: AlarmCondition, threshold: number): boolean {
   if (condition === '>') return value > threshold;
@@ -20,6 +21,7 @@ export function normalizeWriteValue(type: TagType, value: number | string, min: 
 export function simulateTagValue(tag: StudioTag, pumpRunning: boolean, valveOpen: boolean, phase: number): number | string {
   if (tag.simulator === 'manual') return tag.value;
   const current = typeof tag.value === 'number' ? tag.value : Number(tag.value);
+  if (tag.name.startsWith('PW.') || tag.simulator.startsWith('pw')) return simulatePurifiedWaterTag(tag, current, phase);
   if (tag.name === 'TANK_LEVEL') {
     const delta = pumpRunning ? (valveOpen ? 0.65 : -0.35) : -0.12;
     return Number(wrap(current + delta + Math.sin(phase) * 0.08, 8, 96).toFixed(2));
@@ -39,6 +41,38 @@ export function simulateTagValue(tag: StudioTag, pumpRunning: boolean, valveOpen
   return tag.value;
 }
 
+function simulatePurifiedWaterTag(tag: StudioTag, current: number, phase: number): number | string {
+  switch (tag.simulator) {
+    case 'pwFeedLevel':
+      return Number((64 + Math.sin(phase * 0.28) * 8).toFixed(2));
+    case 'pwTankLevel':
+      return Number((72 + Math.sin(phase * 0.22) * 10).toFixed(2));
+    case 'pwRoPressure':
+      return Number((6.2 + Math.sin(phase * 0.7) * 0.45).toFixed(2));
+    case 'pwRoFlow':
+      return Number((4.8 + Math.cos(phase * 0.55) * 0.32).toFixed(2));
+    case 'pwLoopFlow':
+      return Number((5.4 + Math.sin(phase * 0.6) * 0.55).toFixed(2));
+    case 'pwLoopPressure':
+      return Number((3.2 + Math.sin(phase * 0.5) * 0.28).toFixed(2));
+    case 'pwReturnPressure':
+      return Number((2.6 + Math.cos(phase * 0.5) * 0.22).toFixed(2));
+    case 'pwTankTemp':
+      return Number((24.8 + Math.sin(phase * 0.2) * 0.6).toFixed(2));
+    case 'pwReturnTemp':
+      return Number((25.2 + Math.sin(phase * 0.3) * 0.8).toFixed(2));
+    case 'pwConductivity':
+      return Number((0.52 + Math.sin(phase * 0.85) * 0.24).toFixed(3));
+    case 'pwToc':
+      return Number((38 + Math.sin(phase * 0.34) * 7).toFixed(1));
+    case 'pwPumpCurrent':
+      return Number((10.5 + Math.sin(phase * 0.9) * 0.8).toFixed(2));
+    default:
+      if (tag.type === 'number') return Number((current + Math.sin(phase) * 0.08).toFixed(2));
+      return tag.value;
+  }
+}
+
 export function historyBucket(sampledAt: number, bucketMs = 5000): number {
   return Math.floor(sampledAt / bucketMs) * bucketMs;
 }
@@ -50,6 +84,7 @@ export function validateProject(project: StudioProject): ValidationIssue[] {
   const screenIds = new Set(project.screens.map((screen) => screen.id));
   const scriptIds = new Set((project.scripts ?? []).map((script) => script.id));
   const addressKeys = new Set<string>();
+  const directBindingNames = new Set(collectDirectAddressBindings(project).map(bindingRefToTagName).filter(Boolean) as string[]);
 
   for (const tag of project.tags) {
     const connection = project.connections.find((item) => item.id === tag.connectionId);
@@ -61,9 +96,21 @@ export function validateProject(project: StudioProject): ValidationIssue[] {
     const addressKey = `${tag.connectionId}:${tag.address.trim().toUpperCase()}`;
     if (tag.address.trim() && addressKeys.has(addressKey)) issues.push({ severity: 'warning', source: 'Address', message: `${tag.name} shares an address with another tag.` });
     addressKeys.add(addressKey);
-    const address = validateAddress(tag.address, connection?.preset, tag.type, tag.dataFormat);
-    if (!address.valid) issues.push({ severity: 'error', source: 'Address', message: `${tag.name}: ${address.message}` });
-    if (address.severity === 'warning') issues.push({ severity: 'warning', source: 'Address', message: `${tag.name}: ${address.message}` });
+    if (!(connection?.type === 'simulated' && tag.address.trim().toUpperCase().startsWith('SIM:'))) {
+      const address = validateAddress(tag.address, connection?.preset, tag.type, tag.dataFormat);
+      if (!address.valid) issues.push({ severity: 'error', source: 'Address', message: `${tag.name}: ${address.message}` });
+      if (address.severity === 'warning') issues.push({ severity: 'warning', source: 'Address', message: `${tag.name}: ${address.message}` });
+    }
+  }
+
+  for (const binding of collectDirectAddressBindings(project)) {
+    const connection = project.connections.find((item) => item.id === binding.connectionId);
+    if (!connection) {
+      issues.push({ severity: 'error', source: 'Direct Address', message: `${binding.address} references missing connection ${binding.connectionId}.` });
+      continue;
+    }
+    const address = validateAddress(binding.address, connection.preset, binding.dataType, binding.dataFormat);
+    if (!address.valid) issues.push({ severity: 'error', source: 'Direct Address', message: `${binding.address}: ${address.message}` });
   }
 
   for (const connection of project.connections) {
@@ -86,9 +133,11 @@ export function validateProject(project: StudioProject): ValidationIssue[] {
       if (element.targetScreenId && !screenIds.has(element.targetScreenId)) {
         issues.push({ severity: 'error', source: screen.name, message: `${element.label} references missing target screen ${element.targetScreenId}.` });
       }
-      const bindingNames = Object.values(element.bindings ?? {}).filter(Boolean);
+      const bindingNames = Object.values(element.bindings ?? {})
+        .filter((binding) => Boolean(binding) && !isDirectAddressBinding(binding))
+        .map((binding) => bindingRefToTagName(binding));
       for (const name of bindingNames) {
-        if (!tagNames.has(String(name))) issues.push({ severity: 'error', source: screen.name, message: `${element.label} binding references missing tag ${name}.` });
+        if (name && !tagNames.has(String(name)) && !directBindingNames.has(String(name))) issues.push({ severity: 'error', source: screen.name, message: `${element.label} binding references missing tag ${name}.` });
       }
       for (const rule of element.rules ?? []) {
         for (const action of rule.actions) {
